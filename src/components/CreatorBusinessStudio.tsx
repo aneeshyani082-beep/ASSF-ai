@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { sound } from '../services/soundEffects';
-import { BuiltAppPreview, BuiltVideoProject, GroundingSource, VideoScene, VideoVisualStyle } from '../types/edge';
-import { buildOfflineAdaptiveApp, buildOfflineStorefrontHtml } from '../services/appBuilderFallback';
 import {
-  buildOfflineVideoProject,
-  renderProjectToWebmBlob,
-  renderVideoSceneFrame,
-} from '../services/videoStudioEngine';
+  BuiltAppPreview,
+  BuiltVideoProject,
+  GroundingSource,
+} from '../types/edge';
+import { buildOfflineAdaptiveApp, buildOfflineStorefrontHtml } from '../services/appBuilderFallback';
+import { VideoEditorPro } from './VideoEditorPro';
 import {
   downloadReportPdf,
   printReportHtml,
@@ -20,15 +20,10 @@ import {
   Globe,
   Sparkles,
   Download,
-  Play,
-  Pause,
   Monitor,
   Smartphone,
   Code2,
   Eye,
-  Volume2,
-  VolumeX,
-  Video,
   CheckCircle2,
   RefreshCw,
   ShoppingBag,
@@ -511,215 +506,14 @@ ${(reportData.sections || []).map((s) => `<h2>${s.heading}</h2><p>${s.analysis}<
     sound.playOtaSuccess();
   };
 
-  // ==================== 3. VIDEO CREATOR STUDIO STATE ====================
-  const [videoPrompt, setVideoPrompt] = useState(
-    '30-second product promo video for smart wireless earbuds with 48-hour battery and AI noise cancellation'
-  );
-  const [videoTitle, setVideoTitle] = useState('NovaBuds Pro · 2026 Product Launch');
-  const [videoScenes, setVideoScenes] = useState<VideoScene[]>([
-    {
-      title: 'Scene 01 · Hook',
-      headline: 'Pure Sound. Zero Distraction.',
-      caption: 'Adaptive AI Noise Cancellation tuned 4,000 times per second.',
-      metricBadge: '48dB ANC',
-      voiceover: 'Meet NovaBuds Pro. Pure studio sound with zero outside noise.',
-      durationSec: 4,
-      palette: 'cyan',
-    },
-    {
-      title: 'Scene 02 · Performance',
-      headline: '48 Hours Non-Stop Battery',
-      caption: '10-minute GaN fast charge powers 8 full hours of playback.',
-      metricBadge: '48H BATTERY',
-      voiceover: 'Enjoy up to 48 hours of battery life and ultra-fast USB-C charging.',
-      durationSec: 4,
-      palette: 'emerald',
-    },
-    {
-      title: 'Scene 03 · Smart Audio',
-      headline: 'Live Translation In Your Ear',
-      caption: 'Speak naturally across 24+ languages with sub-second voice AI.',
-      metricBadge: '24+ LANGUAGES',
-      voiceover: 'Converse across twenty-four languages with real-time on-chip translation.',
-      durationSec: 4,
-      palette: 'violet',
-    },
-    {
-      title: 'Scene 04 · Call to Action',
-      headline: 'Pre-Order Launch Edition',
-      caption: 'Save 25% today with free 2-year warranty.',
-      metricBadge: 'SAVE 25%',
-      voiceover: 'Order today and unlock our twenty-five percent launch discount.',
-      durationSec: 4,
-      palette: 'amber',
-    },
-  ]);
-  const [videoAspect, setVideoAspect] = useState<'16:9' | '9:16'>('16:9');
-  const [isGeneratingVideo, setIsGeneratingVideo] = useState(false);
-  const [isPlayingVideo, setIsPlayingVideo] = useState(false);
-  const [isRecordingWebm, setIsRecordingWebm] = useState(false);
-  const [recordPct, setRecordPct] = useState(0);
-  const [voiceOverEnabled, setVoiceOverEnabled] = useState(true);
-  const [activeSceneIdx, setActiveSceneIdx] = useState(0);
-  const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
-  const videoCanvasRef = useRef<HTMLCanvasElement>(null);
-  const animProgressRef = useRef(0);
-  const lastSpokenSceneRef = useRef(-1);
+  // ==================== 3. AI VIDEO EDITOR PRO STATE ====================
+  const [pendingVideoPrompt, setPendingVideoPrompt] = useState<string | null>(null);
 
-  // Hand-off from AI Console Video Card
   useEffect(() => {
     if (incomingVideo) {
       setStudioTab('video');
-      setVideoTitle(incomingVideo.title);
-      setVideoScenes(incomingVideo.scenes);
-      if (incomingVideo.aspectRatio) setVideoAspect(incomingVideo.aspectRatio);
-      setRecordedVideoUrl(null);
-      animProgressRef.current = 0;
-      lastSpokenSceneRef.current = -1;
-      setActiveSceneIdx(0);
-      onClearIncomingVideo?.();
     }
-  }, [incomingVideo, onClearIncomingVideo]);
-
-  const totalVideoSec = useMemo(
-    () => videoScenes.reduce((acc, s) => acc + Math.max(2, s.durationSec || 4), 0),
-    [videoScenes]
-  );
-
-  const drawVideoFrame = useCallback(
-    (elapsedSec: number) => {
-      const canvas = videoCanvasRef.current;
-      if (!canvas || videoScenes.length === 0) return;
-
-      const w = videoAspect === '16:9' ? 960 : 540;
-      const h = videoAspect === '16:9' ? 540 : 960;
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      const sceneIdx = renderVideoSceneFrame(
-        ctx,
-        w,
-        h,
-        { title: videoTitle, aspectRatio: videoAspect, scenes: videoScenes },
-        elapsedSec,
-        videoAspect
-      );
-
-      if (sceneIdx !== activeSceneIdx) {
-        setActiveSceneIdx(sceneIdx);
-      }
-
-      if (isPlayingVideo && voiceOverEnabled && lastSpokenSceneRef.current !== sceneIdx) {
-        lastSpokenSceneRef.current = sceneIdx;
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(videoScenes[sceneIdx].voiceover);
-          utter.rate = 1.05;
-          window.speechSynthesis.speak(utter);
-        }
-      }
-    },
-    [videoScenes, videoAspect, videoTitle, activeSceneIdx, isPlayingVideo, voiceOverEnabled]
-  );
-
-  useEffect(() => {
-    if (studioTab === 'video' && !isPlayingVideo) {
-      drawVideoFrame(animProgressRef.current);
-    }
-  }, [studioTab, isPlayingVideo, drawVideoFrame]);
-
-  useEffect(() => {
-    if (!isPlayingVideo) return;
-    let rafId = 0;
-    let prevTime = performance.now();
-
-    const tick = (now: number) => {
-      const dt = (now - prevTime) / 1000;
-      prevTime = now;
-      animProgressRef.current += dt;
-      if (animProgressRef.current >= totalVideoSec) {
-        animProgressRef.current = 0;
-        lastSpokenSceneRef.current = -1;
-        setIsPlayingVideo(false);
-        drawVideoFrame(0);
-        return;
-      }
-      drawVideoFrame(animProgressRef.current);
-      rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [isPlayingVideo, totalVideoSec, drawVideoFrame]);
-
-  const handleGenerateVideoScript = async (customPrompt?: string) => {
-    const targetPrompt = (customPrompt ?? videoPrompt).trim();
-    if (!targetPrompt || isGeneratingVideo) return;
-    setIsGeneratingVideo(true);
-    setRecordedVideoUrl(null);
-    sound.playFlashTick();
-    try {
-      if (!isAirGapped) {
-        const res = await fetch('/api/assf/studio', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'video', prompt: targetPrompt }),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          if (json.data?.title) setVideoTitle(json.data.title);
-          if (json.data?.aspectRatio) setVideoAspect(json.data.aspectRatio);
-          if (Array.isArray(json.data?.scenes) && json.data.scenes.length > 0) {
-            setVideoScenes(json.data.scenes);
-            animProgressRef.current = 0;
-            lastSpokenSceneRef.current = -1;
-            setActiveSceneIdx(0);
-            setIsPlayingVideo(true);
-            sound.playOtaSuccess();
-            onLogActivity?.(`Generated video: "${json.data.title || targetPrompt.slice(0, 40)}"`, 'engineering');
-            return;
-          }
-        }
-      }
-      const offlineProj = buildOfflineVideoProject(targetPrompt);
-      setVideoTitle(offlineProj.title);
-      if (offlineProj.aspectRatio) setVideoAspect(offlineProj.aspectRatio);
-      setVideoScenes(offlineProj.scenes);
-      animProgressRef.current = 0;
-      lastSpokenSceneRef.current = -1;
-      setActiveSceneIdx(0);
-      setIsPlayingVideo(true);
-      sound.playOtaSuccess();
-    } finally {
-      setIsGeneratingVideo(false);
-    }
-  };
-
-  const handleRecordAndExportVideo = async () => {
-    if (isRecordingWebm) return;
-    setIsPlayingVideo(false);
-    setRecordedVideoUrl(null);
-    setIsRecordingWebm(true);
-    setRecordPct(0);
-    sound.playFlashTick();
-    try {
-      const url = await renderProjectToWebmBlob(
-        { title: videoTitle, aspectRatio: videoAspect, scenes: videoScenes },
-        videoAspect,
-        setRecordPct
-      );
-      if (url) {
-        setRecordedVideoUrl(url);
-        sound.playOtaSuccess();
-      }
-    } finally {
-      setIsRecordingWebm(false);
-    }
-  };
+  }, [incomingVideo]);
 
   // ==================== 4. BUSINESS ANALYTICS HUB STATE ====================
   const [csvInput, setCsvInput] = useState(SAMPLE_DATASETS.ecommerce.csv);
@@ -855,7 +649,7 @@ ${(reportData.sections || []).map((s) => `<h2>${s.heading}</h2><p>${s.analysis}<
       } else if (incomingStudioTask.tab === 'poster') {
         setPosterPrompt(incomingStudioTask.prompt);
       } else if (incomingStudioTask.tab === 'video') {
-        setVideoPrompt(incomingStudioTask.prompt);
+        setPendingVideoPrompt(incomingStudioTask.prompt);
       }
       onClearIncomingTask?.();
     }
@@ -918,7 +712,7 @@ ${(reportData.sections || []).map((s) => `<h2>${s.heading}</h2><p>${s.analysis}<
   const tabs: { id: StudioTab; label: string; icon: React.ReactNode }[] = [
     { id: 'poster', label: 'Poster Designer', icon: <ImageIcon className="w-4 h-4" /> },
     { id: 'report', label: 'Report Builder', icon: <FileText className="w-4 h-4" /> },
-    { id: 'video', label: 'Video Studio', icon: <Film className="w-4 h-4" /> },
+    { id: 'video', label: 'AI Video Editor Pro', icon: <Film className="w-4 h-4" /> },
     { id: 'analytics', label: 'Business Analytics', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'builder', label: 'Store & App Builder', icon: <ShoppingBag className="w-4 h-4" /> },
   ];
@@ -1232,201 +1026,16 @@ ${(reportData.sections || []).map((s) => `<h2>${s.heading}</h2><p>${s.analysis}<
         </div>
       )}
 
-      {/* ==================== TAB 3: VIDEO CREATOR STUDIO ==================== */}
+      {/* ==================== TAB 3: ASSF AI VIDEO EDITOR PRO ==================== */}
       {studioTab === 'video' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-5 bg-slate-900/60 border border-slate-800 rounded-xl p-5 space-y-4">
-            <div>
-              <h3 className="text-sm font-semibold text-white">AI Promo & Explainer Video Studio</h3>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Generate multi-scene motion videos with voiceover narration and export real playable .webm files.
-              </p>
-            </div>
-
-            <textarea
-              rows={2}
-              value={videoPrompt}
-              onChange={(e) => setVideoPrompt(e.target.value)}
-              placeholder="Describe your product promo or explainer video..."
-              className="w-full bg-slate-950 border border-slate-700 rounded-lg p-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
-            />
-
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => handleGenerateVideoScript()}
-                disabled={isGeneratingVideo || !videoPrompt.trim()}
-                className="flex-1 py-2 px-4 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-40 text-slate-950 font-bold text-xs rounded-lg flex items-center justify-center gap-2"
-              >
-                {isGeneratingVideo ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                <span>{isGeneratingVideo ? 'Directing Video...' : 'Make AI Video from Prompt'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setVideoAspect(videoAspect === '16:9' ? '9:16' : '16:9')}
-                className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-300"
-              >
-                Ratio: {videoAspect}
-              </button>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5 text-[11px]">
-              {[
-                'Product launch video for smart AI glasses with 4K camera',
-                '9:16 vertical short reel about 2026 Mars colonization rockets',
-                'Restaurant grand opening promo video with 30% discount',
-                'Educational explainer video: How Quantum Computers work',
-              ].map((preset, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => {
-                    setVideoPrompt(preset);
-                    handleGenerateVideoScript(preset);
-                  }}
-                  className="px-2 py-1 rounded bg-slate-950 border border-slate-800 text-slate-400 hover:text-cyan-300 text-left"
-                >
-                  + {preset}
-                </button>
-              ))}
-            </div>
-
-            <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1 pt-2 border-t border-slate-800">
-              {videoScenes.map((scene, i) => (
-                <div
-                  key={i}
-                  onClick={() => {
-                    setActiveSceneIdx(i);
-                    const startSec = videoScenes
-                      .slice(0, i)
-                      .reduce((s, sc) => s + Math.max(2, sc.durationSec || 4), 0);
-                    animProgressRef.current = startSec;
-                    drawVideoFrame(startSec);
-                  }}
-                  className={`p-3 rounded-lg border cursor-pointer space-y-1.5 text-xs ${
-                    activeSceneIdx === i
-                      ? 'bg-cyan-950/30 border-cyan-500/60'
-                      : 'bg-slate-950 border-slate-800 hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-cyan-400">
-                    <span>{scene.title}</span>
-                    <select
-                      value={scene.visualStyle || 'orbits'}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) =>
-                        setVideoScenes((prev) =>
-                          prev.map((sc, idx) =>
-                            idx === i ? { ...sc, visualStyle: e.target.value as VideoVisualStyle } : sc
-                          )
-                        )
-                      }
-                      className="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[10px] text-slate-200"
-                    >
-                      <option value="orbits">Orbits</option>
-                      <option value="particles">Particles</option>
-                      <option value="bars">Data Bars</option>
-                      <option value="wave">Audio Wave</option>
-                      <option value="rocket">Rocket Arc</option>
-                      <option value="grid">Cyber Grid</option>
-                    </select>
-                  </div>
-                  <input
-                    value={scene.headline}
-                    onChange={(e) =>
-                      setVideoScenes((prev) =>
-                        prev.map((sc, idx) => (idx === i ? { ...sc, headline: e.target.value } : sc))
-                      )
-                    }
-                    className="w-full bg-slate-900 border border-slate-800 rounded px-2 py-1 text-white font-semibold"
-                  />
-                  <input
-                    value={scene.voiceover}
-                    onChange={(e) =>
-                      setVideoScenes((prev) =>
-                        prev.map((sc, idx) => (idx === i ? { ...sc, voiceover: e.target.value } : sc))
-                      )
-                    }
-                    className="w-full bg-slate-900 border border-slate-800 rounded px-2 py-1 text-slate-300 text-[11px]"
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="lg:col-span-7 bg-slate-900/40 border border-slate-800 rounded-xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isPlayingVideo) {
-                      setIsPlayingVideo(false);
-                      window.speechSynthesis?.cancel();
-                    } else {
-                      setRecordedVideoUrl(null);
-                      lastSpokenSceneRef.current = -1;
-                      setIsPlayingVideo(true);
-                    }
-                  }}
-                  className="px-4 py-2 bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs rounded-lg flex items-center gap-2"
-                >
-                  {isPlayingVideo ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                  <span>{isPlayingVideo ? 'Pause' : 'Play Video'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setVoiceOverEnabled(!voiceOverEnabled)}
-                  className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-300 flex items-center gap-1.5"
-                >
-                  {voiceOverEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-400" /> : <VolumeX className="w-3.5 h-3.5" />}
-                  <span>Voiceover</span>
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleRecordAndExportVideo}
-                  disabled={isRecordingWebm}
-                  className="px-4 py-2 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-lg flex items-center gap-2"
-                >
-                  <Video className="w-4 h-4" />
-                  <span>{isRecordingWebm ? `Rendering (${recordPct}%)...` : 'Render & Export .WebM'}</span>
-                </button>
-
-                {recordedVideoUrl && (
-                  <a
-                    href={recordedVideoUrl}
-                    download={`assf-video-${Date.now()}.webm`}
-                    className="px-3 py-2 bg-slate-950 border border-emerald-500/60 text-emerald-300 rounded-lg text-xs font-semibold flex items-center gap-1.5"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Save Video</span>
-                  </a>
-                )}
-              </div>
-            </div>
-
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex justify-center">
-              {recordedVideoUrl ? (
-                <video
-                  src={recordedVideoUrl}
-                  controls
-                  autoPlay
-                  className="max-h-[460px] w-auto rounded-lg border border-emerald-500/40 shadow-2xl"
-                />
-              ) : (
-                <canvas
-                  ref={videoCanvasRef}
-                  className="max-h-[460px] w-auto rounded-lg border border-slate-800 shadow-2xl"
-                />
-              )}
-            </div>
-          </div>
-        </div>
+        <VideoEditorPro
+          isAirGapped={isAirGapped}
+          incomingVideo={incomingVideo}
+          onClearIncomingVideo={onClearIncomingVideo}
+          initialPrompt={pendingVideoPrompt}
+          onClearInitialPrompt={() => setPendingVideoPrompt(null)}
+          onLogActivity={onLogActivity}
+        />
       )}
 
       {/* ==================== TAB 4: BUSINESS ANALYTICS HUB ==================== */}

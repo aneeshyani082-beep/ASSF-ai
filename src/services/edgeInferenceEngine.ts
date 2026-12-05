@@ -1,4 +1,5 @@
 import { KnowledgeItem, InferenceTelemetry, ChipSpec } from '../types/edge';
+import { tryUnitConversionFastPath } from './studioFallback';
 
 // Factory knowledge bank (v1.0.0) pre-flashed into chip ROM for ASSF
 const FACTORY_KNOWLEDGE: KnowledgeItem[] = [
@@ -1371,16 +1372,111 @@ Cayley-Hamilton Theorem & Matrix Operations:
     category: 'Industrial',
     addedInVersion: 'v1.3.0',
   },
+  {
+    id: 'world-life-01',
+    triggerPattern: 'daily routine|morning routine|productivity|focus|time management|procrastination|habit|habits',
+    intent: 'LIFESTYLE_DAILY_ROUTINE',
+    responseTemplate: `High-Energy Daily Lifestyle Routine:
+• First 60 Minutes: Hydrate immediately (500 mL water), get 10 min morning sunlight to anchor circadian cortisol, and delay caffeine ~60–90 min to prevent afternoon crashes.
+• Deep Work Blocks: Work in 50–90 min single-task sprints (phone out of reach), followed by 10 min eye-rest / walking breaks.
+• Evening Wind-Down: Dim screens 45 min before sleep, jot 3 tomorrow priorities on paper, and keep bedroom cool (18–20°C).`,
+    actionCode: 'LIFESTYLE_COACH',
+    category: 'General',
+    addedInVersion: 'v2.0.0',
+  },
+  {
+    id: 'world-life-02',
+    triggerPattern: 'diet|nutrition|healthy food|meal plan|protein|weight loss|fitness|workout|exercise|gym',
+    intent: 'LIFESTYLE_FITNESS_NUTRITION',
+    responseTemplate: `Practical Nutrition & Fitness Blueprint:
+• Balanced Plate Formula: ½ plate colorful vegetables/greens, ¼ lean protein (eggs, lentils, tofu, paneer, fish, poultry), ¼ whole grains/complex carbs + healthy fats (nuts, olive oil).
+• Daily Protein & Hydration: Aim ~1.2–1.6 g protein/kg for active strength and 2.5–3 L water daily.
+• Training Split: Combine 3×/week resistance training (push, pull, legs/core) with 150+ min/week Zone-2 brisk walking or cycling and 7–8.5 hrs sleep for real recovery.`,
+    actionCode: 'WELLNESS_PLANNER',
+    category: 'General',
+    addedInVersion: 'v2.0.0',
+  },
+  {
+    id: 'world-life-03',
+    triggerPattern: 'stress|anxiety|tired|overwhelmed|sleep|insomnia|burnout|mental health|calm|relax',
+    intent: 'LIFESTYLE_MINDFULNESS_STRESS',
+    responseTemplate: `Fast Nervous-System Reset & Sleep Support:
+• Physiological Sigh (60 sec): Two quick inhales through the nose followed by one slow, extended exhale through the mouth (repeat 4–6× to lower heart rate fast).
+• Mental Offload: Separate what you can control *today* (pick just 1 small concrete step) from background worry.
+• Sleep Protection: Fixed wake-up time ±30 min daily matters even more than bedtime; avoid heavy meals within 2–3 hrs of sleep.`,
+    actionCode: 'EMPATHETIC_CARE',
+    category: 'General',
+    addedInVersion: 'v2.0.0',
+  },
+  {
+    id: 'world-geo-01',
+    triggerPattern: 'world|earth|continents|oceans|geography|countries|capitals|wonders|history|civilization',
+    intent: 'WORLD_ENCYCLOPEDIA_GEOGRAPHY',
+    responseTemplate: `World Encyclopedia Reference:
+• Continents (7): Asia, Africa, North America, South America, Antarctica, Europe, Oceania (~8.2B global population across 195 sovereign countries).
+• Major Oceans (5): Pacific (~46% of water area), Atlantic, Indian, Southern, Arctic.
+• Atmospheric Composition: ~78.08% N₂, ~20.95% O₂, ~0.93% Ar, ~0.042% CO₂. Switch to Gateway Connected mode anytime for live 2026 city/country metrics, real-time news, or travel itineraries.`,
+    actionCode: 'WORLD_KNOWLEDGE',
+    category: 'World',
+    addedInVersion: 'v2.0.0',
+  },
+  {
+    id: 'world-fin-01',
+    triggerPattern: 'budget|saving|money|invest|personal finance|emergency fund|debt|financial',
+    intent: 'LIFESTYLE_PERSONAL_FINANCE',
+    responseTemplate: `Practical Personal Finance Framework:
+• 50 / 30 / 20 Baseline: 50% essentials (housing, food, utilities), 30% flexible lifestyle, 20% savings/investing/debt payoff.
+• Safety First: Build a 3–6 month liquid emergency reserve before high-volatility investing, pay off >10% APR debt aggressively, and automate monthly index/diversified contributions.`,
+    actionCode: 'FINANCE_ADVISOR',
+    category: 'World',
+    addedInVersion: 'v2.0.0',
+  },
 ];
+
+interface CompiledKnowledgeEntry {
+  item: KnowledgeItem;
+  patterns: Array<{ cleanPat: string; tokens: string[] }>;
+}
 
 export class EdgeInferenceEngine {
   private knowledgeBank: KnowledgeItem[] = [];
+  private compiledBank: CompiledKnowledgeEntry[] = [];
+  private exactQueryCache = new Map<string, { response: string; category: string }>();
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private currentVersion: string = 'v1.0.0';
   private targetChip: ChipSpec;
 
   constructor(chip: ChipSpec) {
     this.targetChip = chip;
     this.loadState();
+  }
+
+  private normalizeCacheKey(q: string): string {
+    return q.toLowerCase().trim().replace(/\s+/g, ' ');
+  }
+
+  private rebuildIndex() {
+    this.compiledBank = this.knowledgeBank.map((item) => {
+      const patterns = item.triggerPattern
+        .split('|')
+        .map((p) => p.trim().toLowerCase())
+        .filter(Boolean)
+        .map((cleanPat) => ({
+          cleanPat,
+          tokens: cleanPat.split(/\s+/).filter((t) => t.length > 2),
+        }));
+      return { item, patterns };
+    });
+  }
+
+  public cacheOnlineSolution(query: string, response: string, category = 'General') {
+    const key = this.normalizeCacheKey(query);
+    if (!key || !response.trim()) return;
+    if (this.exactQueryCache.size >= 300) {
+      const firstKey = this.exactQueryCache.keys().next().value;
+      if (firstKey !== undefined) this.exactQueryCache.delete(firstKey);
+    }
+    this.exactQueryCache.set(key, { response, category });
   }
 
   public setTargetChip(chip: ChipSpec) {
@@ -1423,17 +1519,32 @@ export class EdgeInferenceEngine {
     } else {
       this.knowledgeBank = [...FACTORY_KNOWLEDGE];
     }
+    this.rebuildIndex();
   }
 
-  public saveState() {
-    if (typeof window !== 'undefined') {
+  public saveState(immediate = false) {
+    if (typeof window === 'undefined') return;
+    const flush = () => {
       try {
         localStorage.setItem('assf_knowledge_bank', JSON.stringify(this.knowledgeBank));
         localStorage.setItem('assf_active_version', this.currentVersion);
       } catch {
         // Storage full or unavailable
       }
+    };
+    if (immediate) {
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      flush();
+      return;
     }
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      flush();
+    }, 80);
   }
 
   // Hot-apply OTA delta patch onto the running offline engine
@@ -1460,7 +1571,13 @@ export class EdgeInferenceEngine {
     });
 
     this.currentVersion = newVersion;
+    this.rebuildIndex();
     this.saveState();
+  }
+
+  // Lightweight per-second version advancement without excessive flash writes
+  public bumpLiveVersion(newVersion: string) {
+    this.currentVersion = newVersion;
   }
 
   // Directly store a newly solved doubt into on-chip flash knowledge
@@ -1474,7 +1591,16 @@ export class EdgeInferenceEngine {
       category: (item.category as any) || 'General',
       addedInVersion: this.currentVersion,
     };
-    this.knowledgeBank.unshift(newItem);
+    const existIdx = this.knowledgeBank.findIndex((k) => k.triggerPattern === newItem.triggerPattern);
+    if (existIdx >= 0) {
+      this.knowledgeBank[existIdx] = newItem;
+    } else {
+      this.knowledgeBank.unshift(newItem);
+      if (this.knowledgeBank.length > 140) {
+        this.knowledgeBank.length = 140;
+      }
+    }
+    this.rebuildIndex();
     this.saveState();
   }
 
@@ -1486,14 +1612,17 @@ export class EdgeInferenceEngine {
     } else {
       this.knowledgeBank.unshift(item);
     }
+    this.rebuildIndex();
     this.saveState();
   }
 
   // Reset to factory defaults
   public factoryReset() {
     this.knowledgeBank = [...FACTORY_KNOWLEDGE];
+    this.exactQueryCache.clear();
     this.currentVersion = 'v1.0.0';
-    this.saveState();
+    this.rebuildIndex();
+    this.saveState(true);
   }
 
   // Procedural Polyglot Synthesizer: Generates clean code only when code is requested
@@ -1637,8 +1766,12 @@ private:
       { keys: ['http 500', '500 error'], answer: 'HTTP 500 means "Internal Server Error" — an unexpected failure occurred on the server while processing the request.' },
       { keys: ['photosynthesis'], answer: 'Photosynthesis converts CO₂ + H₂O + sunlight into glucose (C₆H₁₂O₆) and oxygen (6O₂) inside plant chloroplasts.' },
       {
-        keys: ['who created', 'who made', 'who built', 'who developed', 'who owns', 'created by', 'made by', 'your creator', 'your founder', 'powered by'],
-        answer: 'ASSF was created by Fahadsha and ASSF Technology, powered by Gemini Argon.',
+        keys: ['who is the creator', 'about the creator', 'tell about creator', 'who is fahadsha', 'who is fahad sha', 'what does the creator'],
+        answer: 'Fahadsha — the creator of ASSF and founder of ASSF Technology — is an entrepreneur working on different up-growing, futuristic modes of system development, spanning autonomous edge AI, self-updating silicon architectures, and next-generation multimodal computing.',
+      },
+      {
+        keys: ['who created', 'who made', 'who built', 'who developed', 'who owns', 'created by', 'made by', 'your creator', 'your founder', 'powered by', 'about creation', 'about the creation'],
+        answer: 'ASSF was created by Fahadsha and ASSF Technology, powered by Gemini Argon. Fahadsha is an entrepreneur working on different up-growing, futuristic modes of system development.',
       },
     ];
 
@@ -1707,8 +1840,17 @@ private:
 2. Power Filtering: Place a 100 nF ceramic capacitor close to VDD plus a 10 µF bulk capacitor to prevent brownouts during wireless bursts.`;
     }
 
-    // 6. Concise fallback for unrecognized offline open-ended questions
-    return `This open-ended question requires Gateway Connected mode for a complete, verified answer in your chosen language. Click "AIR-GAPPED OFFLINE" in the top bar to switch to Gateway Connected mode, or enter a math expression directly for an immediate offline result.`;
+    // 5b. Conversational greetings & empathetic human interaction (offline-ready)
+    if (/^(hi|hello|hey|namaste|vanakkam|hola|bonjour|salaam|good\s*(morning|afternoon|evening)|how are you|what'?s up)\b/i.test(cleanQuery)) {
+      return `Hello! I'm doing great and ready to help with anything—from tech, coding, engineering, and world facts to daily lifestyle, meals, fitness, travel, or just talking through your day. What's on your mind right now?`;
+    }
+
+    if (/\b(sad|stressed|lonely|worried|demotivated|exhausted|bad day|feeling down|confused about life)\b/i.test(cleanQuery)) {
+      return `I hear you—feeling drained or overwhelmed happens to everyone, and it's okay to pause and breathe. If you want, tell me what's weighing on you most right now, or we can break it down into one tiny, calm step for today (hydration, a 10-minute walk, or sorting one priority at a time).`;
+    }
+
+    // 6. Concise fallback with helpful conversational guidance
+    return `I'm ready to explore "${cleanQuery.slice(0, 60)}" deeply with you. In Air-Gapped Offline mode I cover STEM math, engineering, coding, daily wellness, productivity, and core world knowledge; switch to Gateway Connected mode (top bar) anytime for real-time 2026 web search, full open-ended world/lifestyle conversation, or custom HD visual synthesis.`;
   }
 
   private evaluateExactMath(query: string): { expression: string; result: number } | null {
@@ -1760,13 +1902,15 @@ private:
     return null;
   }
 
-  // Purely OFFLINE local inference executing directly in the client
+  // Purely OFFLINE local inference executing directly in the client (<1.5ms real timing)
   public runOfflineInference(
     query: string,
     image?: string,
     _options?: { subAiName?: string; memberName?: string; languageLabel?: string }
   ): { responseText: string; telemetry: InferenceTelemetry } {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const cleanQuery = query.toLowerCase().trim();
+    const cacheKey = this.normalizeCacheKey(query);
 
     // 1. Check for numeric variables (temperatures, vibrations, voltages, heart rates)
     const numbersFound = query.match(/[-+]?[0-9]*\.?[0-9]+/g);
@@ -1788,81 +1932,109 @@ private:
       }
     }
 
-    // 2. Score knowledge items using regex matching and token similarity
-    let bestMatch: KnowledgeItem | null = null;
-    let highestScore = 0;
+    let responseText = '';
+    let triggeredAction = image ? 'DVP_CAMERA_PARSE' : 'IDLE_LISTEN';
+    let confidence = 88.0;
 
-    for (const item of this.knowledgeBank) {
-      const patterns = item.triggerPattern.split('|');
-      let score = 0;
+    // 2. Instant O(1) exact answer cache hit when no image is attached
+    const exactHit = !image ? this.exactQueryCache.get(cacheKey) : undefined;
+    if (exactHit) {
+      responseText = exactHit.response + numericContext;
+      triggeredAction = 'L1_FLASH_CACHE_HIT';
+      confidence = 99.6;
+    } else {
+      // 3. Instant exact math & unit conversions (<0.5ms)
+      const unitConv = !image ? tryUnitConversionFastPath(query.trim()) : null;
+      const exactMath = !unitConv ? this.evaluateExactMath(cleanQuery) : null;
 
-      for (const pat of patterns) {
-        const cleanPat = pat.trim().toLowerCase();
-        if (!cleanPat) continue;
+      if (unitConv) {
+        responseText = `${unitConv.text}${numericContext}`;
+        triggeredAction = 'INSTANT_UNIT_CONVERTER';
+        confidence = 100;
+      } else if (exactMath) {
+        responseText = `${exactMath.result}${numericContext}`;
+        triggeredAction = 'INSTANT_MATH_ALU';
+        confidence = 100;
+      } else {
+        // 4. Pre-compiled knowledge index scan (O(n) zero-split lookup)
+        let bestMatch: KnowledgeItem | null = null;
+        let highestScore = 0;
 
-        if (cleanQuery.includes(cleanPat)) {
-          score += 20 + cleanPat.length;
-        } else {
-          const tokens = cleanPat.split(/\s+/);
-          for (const t of tokens) {
-            if (t.length > 2 && cleanQuery.includes(t)) {
-              score += 4;
+        for (const entry of this.compiledBank) {
+          let score = 0;
+          for (const pat of entry.patterns) {
+            if (cleanQuery.includes(pat.cleanPat)) {
+              score += 20 + pat.cleanPat.length;
+            } else {
+              for (const t of pat.tokens) {
+                if (cleanQuery.includes(t)) {
+                  score += 4;
+                }
+              }
             }
+          }
+          if (score > highestScore) {
+            highestScore = score;
+            bestMatch = entry.item;
+          }
+        }
+
+        const asksForCode = /\b(code|program|script|write|implement|example|snippet|syntax|function|class)\b/i.test(cleanQuery);
+
+        if (bestMatch && highestScore >= 16) {
+          let template = bestMatch.responseTemplate;
+          if (!asksForCode) {
+            template = template.replace(/```[\s\S]*?```/g, '').replace(/\n{3,}/g, '\n\n').trim();
+          }
+          responseText = template + numericContext;
+          triggeredAction = bestMatch.actionCode || 'KNOWLEDGE_MATCH';
+          confidence = Math.min(99.4, 78 + highestScore * 1.4);
+        } else {
+          const directFact = this.solveOfflineGeneralDoubt(cleanQuery);
+          const isFallbackTip = directFact.startsWith('This open-ended question requires Gateway Connected mode');
+          if (bestMatch && highestScore >= 8 && isFallbackTip) {
+            let template = bestMatch.responseTemplate;
+            if (!asksForCode) {
+              template = template.replace(/```[\s\S]*?```/g, '').replace(/\n{3,}/g, '\n\n').trim();
+            }
+            responseText = template + numericContext;
+            triggeredAction = bestMatch.actionCode || 'TOKEN_MATCH';
+            confidence = Math.min(92.0, 72 + highestScore * 1.4);
+          } else {
+            responseText = directFact + numericContext;
+            triggeredAction = isFallbackTip ? 'ONLINE_ESCALATION_HINT' : 'OFFLINE_DIRECT_FACT';
+            confidence = isFallbackTip ? 74.0 : 97.5;
           }
         }
       }
-
-      if (score > highestScore) {
-        highestScore = score;
-        bestMatch = item;
-      }
     }
 
-    // 3. Simulated INT8 GEMM latency calibration based on MCU clock speed
-    const baseLatencyFactor = (480 / Math.max(100, this.targetChip.clockMhz)) * 6.5;
-    const artificialJitter = (Math.random() * 2.8) - 1.4;
-    const estimatedLatency = Math.max(2.4, +(baseLatencyFactor + artificialJitter).toFixed(2));
+    if (image) {
+      responseText = `[Optical Sensor Offline Capture]\n` + responseText;
+    } else if (!exactHit && confidence >= 90) {
+      this.cacheOnlineSolution(query, responseText);
+    }
 
-    const totalWords = (bestMatch ? bestMatch.responseTemplate.split(' ').length : 40);
-    const tokensPerSec = Math.round((totalWords / (estimatedLatency / 1000)));
-
-    // Calculate simulated hardware constraints
-    const sramUsed = +(24.2 + (this.knowledgeBank.length * 0.42) + (Math.random() * 1.5)).toFixed(1);
-    const flashUsed = +(1420 + (this.knowledgeBank.length * 8.4)).toFixed(0);
-    const confidence = bestMatch && highestScore > 10 ? Math.min(99.4, 75 + (highestScore * 1.8)) : 72.5;
-    const cyclesEst = Math.round(estimatedLatency * this.targetChip.clockMhz * 1000);
-    const powerEst = +(this.targetChip.activePowerMw * (0.85 + Math.random() * 0.25)).toFixed(1);
+    const elapsedMs = typeof performance !== 'undefined' ? performance.now() - t0 : 0.8;
+    const realLatencyMs = Math.max(0.2, +elapsedMs.toFixed(2));
+    const totalWords = Math.max(1, responseText.split(/\s+/).length);
+    const tokensPerSec = Math.min(4800, Math.max(420, Math.round(totalWords / (realLatencyMs / 1000))));
+    const sramUsed = +(22.8 + this.knowledgeBank.length * 0.34).toFixed(1);
+    const flashUsed = +(1420 + this.knowledgeBank.length * 8.4).toFixed(0);
+    const cyclesEst = Math.round(realLatencyMs * this.targetChip.clockMhz * 1000);
+    const powerEst = +(this.targetChip.activePowerMw * 0.88).toFixed(1);
 
     const telemetry: InferenceTelemetry = {
-      latencyMs: estimatedLatency,
-      tokensPerSec: Math.min(480, Math.max(110, tokensPerSec)),
+      latencyMs: realLatencyMs,
+      tokensPerSec,
       sramUsedKb: sramUsed,
       flashFootprintKb: Number(flashUsed),
       confidenceScore: +confidence.toFixed(1),
       cpuCyclesEst: cyclesEst,
       powerConsumptionMw: powerEst,
-      triggeredAction: bestMatch?.actionCode || (image ? 'DVP_CAMERA_PARSE' : 'IDLE_LISTEN'),
+      triggeredAction,
       executionMode: '100% OFFLINE ON-CHIP',
     };
-
-    let responseText = '';
-    const asksForCode = /\b(code|program|script|write|implement|example|snippet|syntax|function|class)\b/i.test(cleanQuery);
-    const exactMath = this.evaluateExactMath(cleanQuery);
-    if (exactMath && highestScore < 18) {
-      responseText = `${exactMath.result}${numericContext}`;
-    } else if (bestMatch && highestScore >= 6) {
-      let template = bestMatch.responseTemplate;
-      if (!asksForCode) {
-        template = template.replace(/```[\s\S]*?```/g, '').replace(/\n{3,}/g, '\n\n').trim();
-      }
-      responseText = template + numericContext;
-    } else {
-      responseText = this.solveOfflineGeneralDoubt(cleanQuery) + numericContext;
-    }
-
-    if (image) {
-      responseText = `[Optical Sensor Offline Capture]\n` + responseText;
-    }
 
     return { responseText, telemetry };
   }

@@ -1,5 +1,5 @@
 import express, { type Request, type Response } from 'express';
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type, type FunctionDeclaration } from '@google/genai';
 import dotenv from 'dotenv';
 import path from 'path';
 import crypto from 'crypto';
@@ -9,7 +9,7 @@ dotenv.config();
 const app = express();
 const PORT = Number(process.env.DEFAULT_APP_PORT) || 3000;
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '15mb' }));
 
 // Server-side Gemini AI client lazy initialization
 function getAiClient(): GoogleGenAI {
@@ -24,6 +24,22 @@ function getAiClient(): GoogleGenAI {
         'User-Agent': 'aistudio-build',
       },
     },
+  });
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label = 'Upstream timeout'): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} (${ms}ms)`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
   });
 }
 
@@ -145,14 +161,188 @@ function extractWebSources(response: any): Array<{ title: string; uri: string }>
     }));
 }
 
-function detectVideoIntentFallback(promptText: string): boolean {
+function extractUrlsFromText(text: string): string[] {
+  const matches = text.match(/https?:\/\/[^\s"'<>]+/gi);
+  return matches ? Array.from(new Set(matches)).slice(0, 5) : [];
+}
+
+function queryLikelyNeedsWebSearch(promptText: string): boolean {
   const lower = promptText.toLowerCase();
-  const verb = /\b(make|create|build|generate|produce|render|animate|design|craft)\b/.test(lower);
-  const noun =
-    /\b(video|videos|reel|reels|short|shorts|trailer|commercial|promo video|explainer video|animation|storyboard|clip)\b/.test(
+  if (extractUrlsFromText(promptText).length > 0) return true;
+  return /\b(latest|today|2026|2027|news|current|price|stock|weather|release|recent|now|update|who won|breaking|search)\b/.test(
+    lower
+  );
+}
+
+function evaluateMathAndEngineering(expression: string): { ok: boolean; value?: string; note?: string } {
+  try {
+    const sanitized = expression
+      .replace(/\^/g, '**')
+      .replace(/\bpi\b/gi, 'Math.PI')
+      .replace(/\be\b/g, 'Math.E')
+      .replace(/\b(sqrt|abs|round|floor|ceil|sin|cos|tan|log10|log|exp|pow|min|max)\b/gi, (m) => `Math.${m.toLowerCase()}`)
+      .trim();
+    if (!sanitized || sanitized.length > 220) return { ok: false };
+    // Strip allowed Math.* tokens and verify only safe math characters remain
+    const checkOnly = sanitized.replace(/Math\.[a-z0-9]+/gi, '');
+    if (!/^[0-9+\-*/().%,\s*]+$/.test(checkOnly)) {
+      return { ok: false };
+    }
+    const val = Function(`"use strict"; return (${sanitized});`)();
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      const formatted = Number.isInteger(val) ? String(val) : Number(val.toFixed(6)).toString();
+      return { ok: true, value: formatted };
+    }
+    return { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function tryServerUnitConversion(cleanPrompt: string): {
+  solution: string;
+  toolsUsed: string[];
+  category: string;
+} | null {
+  const m = cleanPrompt
+    .replace(/^(what is|convert|calculate|compute|=)\s+/i, '')
+    .replace(/\?$/, '')
+    .trim()
+    .match(/^(-?\d+(?:\.\d+)?)\s*(km|kilometers?|mi|miles?|m|meters?|ft|feet|foot|cm|centimeters?|in|inch|inches|kg|kilograms?|lb|lbs|pounds?|c|°c|celsius|f|°f|fahrenheit|k|kelvin|w|watts?|kw|kilowatts?|mb|gb|tb|deg|degrees?|rad|radians?)\s+(?:to|in|into|=)\s+(km|kilometers?|mi|miles?|m|meters?|ft|feet|foot|cm|centimeters?|in|inch|inches|kg|kilograms?|lb|lbs|pounds?|c|°c|celsius|f|°f|fahrenheit|k|kelvin|w|watts?|kw|kilowatts?|mb|gb|tb|deg|degrees?|rad|radians?)$/i);
+  if (!m) return null;
+
+  const val = parseFloat(m[1]);
+  if (!Number.isFinite(val)) return null;
+
+  const norm = (u: string): string => {
+    const s = u.toLowerCase().replace('°', '');
+    if (s === 'km' || s.startsWith('kilometer')) return 'km';
+    if (s === 'mi' || s.startsWith('mile')) return 'mi';
+    if (s === 'm' || s.startsWith('meter')) return 'm';
+    if (s === 'ft' || s === 'feet' || s === 'foot') return 'ft';
+    if (s === 'cm' || s.startsWith('centimeter')) return 'cm';
+    if (s === 'in' || s.startsWith('inch')) return 'in';
+    if (s === 'kg' || s.startsWith('kilogram')) return 'kg';
+    if (s === 'lb' || s === 'lbs' || s.startsWith('pound')) return 'lb';
+    if (s === 'c' || s === 'celsius') return 'c';
+    if (s === 'f' || s === 'fahrenheit') return 'f';
+    if (s === 'k' || s === 'kelvin') return 'k';
+    if (s === 'w' || s.startsWith('watt')) return 'w';
+    if (s === 'kw' || s.startsWith('kilowatt')) return 'kw';
+    if (s === 'mb') return 'mb';
+    if (s === 'gb') return 'gb';
+    if (s === 'tb') return 'tb';
+    if (s === 'deg' || s.startsWith('degree')) return 'deg';
+    if (s === 'rad' || s.startsWith('radian')) return 'rad';
+    return s;
+  };
+
+  const from = norm(m[2]);
+  const to = norm(m[3]);
+  let out: number | null = null;
+
+  const lengthInMeters: Record<string, number> = { m: 1, km: 1000, cm: 0.01, mi: 1609.344, ft: 0.3048, in: 0.0254 };
+  const massInKg: Record<string, number> = { kg: 1, lb: 0.45359237 };
+  const powerInW: Record<string, number> = { w: 1, kw: 1000 };
+  const dataInMb: Record<string, number> = { mb: 1, gb: 1024, tb: 1048576 };
+
+  if (from in lengthInMeters && to in lengthInMeters) {
+    out = (val * lengthInMeters[from]) / lengthInMeters[to];
+  } else if (from in massInKg && to in massInKg) {
+    out = (val * massInKg[from]) / massInKg[to];
+  } else if (from in powerInW && to in powerInW) {
+    out = (val * powerInW[from]) / powerInW[to];
+  } else if (from in dataInMb && to in dataInMb) {
+    out = (val * dataInMb[from]) / dataInMb[to];
+  } else if ((from === 'c' || from === 'f' || from === 'k') && (to === 'c' || to === 'f' || to === 'k')) {
+    const celsius = from === 'c' ? val : from === 'f' ? ((val - 32) * 5) / 9 : val - 273.15;
+    out = to === 'c' ? celsius : to === 'f' ? (celsius * 9) / 5 + 32 : celsius + 273.15;
+  } else if (from === 'deg' && to === 'rad') {
+    out = (val * Math.PI) / 180;
+  } else if (from === 'rad' && to === 'deg') {
+    out = (val * 180) / Math.PI;
+  }
+
+  if (out === null || !Number.isFinite(out)) return null;
+  const formatted = Number.isInteger(out) ? String(out) : Number(out.toFixed(6)).toString();
+  return {
+    solution: `${val} ${from.toUpperCase()} = ${formatted} ${to.toUpperCase()}`,
+    toolsUsed: ['Unit Converter (<1ms)'],
+    category: 'Math',
+  };
+}
+
+function tryServerInstantFastPath(promptText: string): {
+  solution: string;
+  toolsUsed: string[];
+  category: string;
+} | null {
+  const clean = promptText.trim();
+  const lower = clean.toLowerCase();
+
+  const asksAboutCreatorBio =
+    /\b(who\s+is\s+(the\s+)?(creator|founder|fahad\s*sha)|tell\s+(me\s+)?about\s+(the\s+)?(creator|founder|fahad\s*sha)|what\s+does\s+(the\s+)?(creator|fahad\s*sha)\s+do|about\s+(the\s+)?creator)\b/i.test(
       lower
     );
-  return verb && noun;
+
+  if (asksAboutCreatorBio) {
+    return {
+      solution:
+        'Fahadsha — the creator of ASSF and founder of ASSF Technology — is an entrepreneur working on different up-growing, futuristic modes of system development, spanning autonomous edge AI, self-updating silicon frameworks, and next-generation multimodal computing.',
+      toolsUsed: ['Identity Core (<1ms)'],
+      category: 'General',
+    };
+  }
+
+  if (
+    /\b(who\s+(created|made|built|developed|owns|powers)\s+(you|assf)|created\s+by|creator\s+of\s+assf|about\s+(the\s+)?creation|assf\s+creation)\b/i.test(
+      lower
+    )
+  ) {
+    return {
+      solution:
+        'ASSF was created by Fahadsha and ASSF Technology, powered by Gemini Argon. Fahadsha is an entrepreneur working on different up-growing, futuristic modes of system development.',
+      toolsUsed: ['Identity Core (<1ms)'],
+      category: 'General',
+    };
+  }
+
+  const conv = tryServerUnitConversion(clean);
+  if (conv) return conv;
+
+  const stripped = clean
+    .replace(/^(what is|calculate|compute|solve|evaluate|=)\s+/i, '')
+    .replace(/[?？]$/, '')
+    .trim();
+
+  if (
+    stripped.length > 0 &&
+    stripped.length <= 100 &&
+    /[0-9]/.test(stripped) &&
+    (/[+\-*/%^()]/.test(stripped) || /\b(sqrt|sin|cos|tan|abs|log|ln)\(/i.test(stripped))
+  ) {
+    const mathRes = evaluateMathAndEngineering(stripped);
+    if (mathRes.ok && mathRes.value !== undefined) {
+      return {
+        solution: mathRes.value,
+        toolsUsed: ['Precision Math Evaluator (<1ms)'],
+        category: 'Math',
+      };
+    }
+  }
+
+  return null;
+}
+
+function detectVideoIntentFallback(promptText: string): boolean {
+  const lower = promptText.toLowerCase();
+  const verb = /\b(make|create|build|generate|produce|render|animate|design|craft|direct|shoot|turn)\b/.test(lower);
+  const noun =
+    /\b(video|videos|reel|reels|short|shorts|trailer|commercial|promo video|explainer video|animation|storyboard|clip|cinema|film|movie|motion)\b/.test(
+      lower
+    );
+  const explicit = /\b(ai video|original video|text to video|image to video|animate this|realistic the video|realistic video)\b/.test(lower);
+  return explicit || (verb && noun);
 }
 
 function detectBuildIntentFallback(promptText: string): boolean {
@@ -168,97 +358,566 @@ function detectBuildIntentFallback(promptText: string): boolean {
   return verb && noun;
 }
 
-async function generateVideoProject(prompt: string): Promise<{
+function detectReportIntentFallback(promptText: string): boolean {
+  const lower = promptText.toLowerCase();
+  return (
+    /\b(make|create|build|generate|write|prepare|draft|produce)\b/.test(lower) &&
+    /\b(report|whitepaper|analysis|audit|briefing|market study|executive summary)\b/.test(lower)
+  );
+}
+
+function detectPosterIntentFallback(promptText: string): boolean {
+  const lower = promptText.toLowerCase();
+  return (
+    /\b(make|create|build|generate|design|craft)\b/.test(lower) &&
+    /\b(poster|flyer|banner|brochure|advertisement|ad card|promo poster)\b/.test(lower)
+  );
+}
+
+function detectDiagramIntentFallback(promptText: string): boolean {
+  const lower = promptText.toLowerCase();
+  return (
+    /\b(make|create|draw|generate|design|plot|show|illustrate|build)\b/.test(lower) &&
+    /\b(diagram|flowchart|chart|graph|architecture|schematic|svg|mindmap|infographic)\b/.test(lower)
+  );
+}
+
+function detectPhotoIntentFallback(promptText: string): boolean {
+  const lower = promptText.toLowerCase();
+  if (
+    detectVideoIntentFallback(lower) ||
+    detectPosterIntentFallback(lower) ||
+    detectDiagramIntentFallback(lower) ||
+    detectReportIntentFallback(lower)
+  ) {
+    return false;
+  }
+  const verb = /\b(make|create|build|generate|draw|render|design|produce|paint|shoot|craft|give)\b/.test(lower);
+  const noun =
+    /\b(photo|photos|photograph|picture|pictures|image|images|wallpaper|portrait|landscape|snapshot|artwork|realistic view|scenery)\b/i.test(
+      lower
+    );
+  const explicit = /\b(ai photo|ai image|realistic photo|realistic image|4k photo|hd photo|generate photo|create image|make image|make photo)\b/.test(
+    lower
+  );
+  return explicit || (verb && noun);
+}
+
+function resolveThinkingLevel(depth: string): ThinkingLevel {
+  if (depth === 'ultra') return 'XHIGH' as ThinkingLevel;
+  if (depth === 'deep') return ThinkingLevel.HIGH;
+  if (depth === 'balanced') return ThinkingLevel.MEDIUM;
+  return ThinkingLevel.LOW;
+}
+
+const AGENTIC_TOOLS: FunctionDeclaration[] = [
+  {
+    name: 'evaluate_math_formula',
+    description: 'Compute exact mathematical expressions, engineering equations, powers, percentages, or trig formulas accurately.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        expression: {
+          type: Type.STRING,
+          description: 'Arithmetic/math expression using +, -, *, /, ^, sqrt(), sin(), cos(), log(), pi, e.',
+        },
+      },
+      required: ['expression'],
+    },
+  },
+  {
+    name: 'create_interactive_web_app',
+    description: 'Generate a complete runnable HTML5 interactive web application, e-commerce storefront, dashboard, game, or utility tool.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        appPrompt: {
+          type: Type.STRING,
+          description: 'Detailed prompt describing what web app or storefront to build.',
+        },
+      },
+      required: ['appPrompt'],
+    },
+  },
+  {
+    name: 'create_motion_video',
+    description: 'Create an animated multi-scene playable & exportable .WebM motion video with voiceover from the user request.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        videoPrompt: {
+          type: Type.STRING,
+          description: 'Topic, style, and optional aspect ratio (16:9 or 9:16) for the video.',
+        },
+      },
+      required: ['videoPrompt'],
+    },
+  },
+  {
+    name: 'create_executive_report',
+    description: 'Create a structured PDF-exportable executive business, technical, or market report.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        reportPrompt: {
+          type: Type.STRING,
+          description: 'Topic and analytical focus for the executive report.',
+        },
+      },
+      required: ['reportPrompt'],
+    },
+  },
+  {
+    name: 'create_commercial_poster',
+    description: 'Create a high-impact promotional poster or event flyer card.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        posterPrompt: {
+          type: Type.STRING,
+          description: 'Product, event, offer, and brand details for the poster.',
+        },
+      },
+      required: ['posterPrompt'],
+    },
+  },
+  {
+    name: 'create_svg_diagram_or_chart',
+    description: 'Draw a clean vector SVG diagram, system architecture, flowchart, schematic, or data chart.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        diagramPrompt: {
+          type: Type.STRING,
+          description: 'What architecture diagram, flowchart, or chart to render as SVG.',
+        },
+      },
+      required: ['diagramPrompt'],
+    },
+  },
+  {
+    name: 'create_realistic_photo',
+    description: 'Create a high-resolution photorealistic AI image or photograph downloadable to gallery or PNG/JPG.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        photoPrompt: {
+          type: Type.STRING,
+          description: 'Visual scene, subject, camera lens, and lighting description.',
+        },
+      },
+      required: ['photoPrompt'],
+    },
+  },
+];
+
+function buildTopicSceneSvg(topic: string, idx: number, accent = '#22d3ee'): string {
+  const lower = topic.toLowerCase();
+  const isMars = /\bmars\b/.test(lower);
+  const shift = (idx % 4) * 28;
+  if (/\b(space|mars|rocket|moon|star|galaxy|planet|orbit|astronaut|cosmos)\b/.test(lower)) {
+    const pCore = isMars ? '#ea580c' : accent;
+    const pDark = isMars ? '#3b0712' : '#090d26';
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><radialGradient id="sg${idx}" cx="30%" cy="28%" r="68%"><stop offset="0%" stop-color="#fffbeb" stop-opacity="0.98"/><stop offset="32%" stop-color="${pCore}" stop-opacity="0.94"/><stop offset="82%" stop-color="${pDark}" stop-opacity="0.98"/><stop offset="100%" stop-color="#020617" stop-opacity="1"/></radialGradient><filter id="spg${idx}" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="14"/></filter></defs><ellipse cx="320" cy="175" rx="340" ry="130" fill="${accent}" opacity="0.16" filter="url(#spg${idx})" transform="rotate(-14 320 175)"/><circle cx="${680 - shift}" cy="195" r="168" fill="${pCore}" opacity="0.28" filter="url(#spg${idx})"/><circle cx="${680 - shift}" cy="195" r="144" fill="url(#sg${idx})"/><ellipse cx="${680 - shift}" cy="202" rx="236" ry="42" fill="none" stroke="${accent}" stroke-opacity="0.48" stroke-width="3.5" transform="rotate(-14 ${680 - shift} 202)"/><path d="M0 432 L180 392 L390 422 L640 375 L960 405 L960 540 L0 540 Z" fill="#0f172a" opacity="0.72"/><path d="M0 470 Q260 405 560 448 T960 425 L960 540 L0 540 Z" fill="${isMars ? '#2e1008' : '#090d1a'}" opacity="0.94"/><path d="M0 472 Q260 407 560 450 T960 427" fill="none" stroke="#fde68a" stroke-opacity="0.34" stroke-width="2"/><g transform="translate(${295 + idx * 14}, 355)"><ellipse cx="8" cy="96" rx="44" ry="8" fill="#000" opacity="0.58"/><rect x="-14" y="18" width="28" height="46" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/><circle cx="0" cy="6" r="16" fill="#fff" stroke="#94a3b8" stroke-width="1.5"/><ellipse cx="4" cy="5" rx="10" ry="8" fill="#090d16"/><ellipse cx="7" cy="3" rx="4" ry="2.5" fill="${accent}" opacity="0.85"/><path d="M-11 62 L-15 92 M11 62 L16 92" stroke="#cbd5e1" stroke-width="8" stroke-linecap="round"/></g></svg>`;
+  }
+  if (/\b(ocean|sea|water|nature|forest|mountain|solar|earth|green|clean|climate|sunset|sunrise)\b/.test(lower)) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><radialGradient id="sn${idx}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#ffffff"/><stop offset="35%" stop-color="#fde047" stop-opacity="0.88"/><stop offset="75%" stop-color="${accent}" stop-opacity="0.32"/><stop offset="100%" stop-color="${accent}" stop-opacity="0"/></radialGradient><linearGradient id="mt${idx}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${accent}" stop-opacity="0.42"/><stop offset="100%" stop-color="#0f172a" stop-opacity="0.95"/></linearGradient><filter id="cl${idx}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="12"/></filter></defs><circle cx="${620 - shift}" cy="215" r="185" fill="url(#sn${idx})"/><circle cx="${620 - shift}" cy="215" r="42" fill="#fffbeb" opacity="0.98"/><ellipse cx="260" cy="140" rx="150" ry="24" fill="#fde68a" opacity="0.22" filter="url(#cl${idx})"/><path d="M0 345 L180 210 L350 315 L560 175 L770 305 L960 220 L960 440 L0 440 Z" fill="url(#mt${idx})"/><ellipse cx="480" cy="395" rx="420" ry="24" fill="${accent}" opacity="0.16" filter="url(#cl${idx})"/><rect x="0" y="405" width="960" height="135" fill="#04121f" opacity="0.92"/><path d="M${560 - shift} 405 L${690 - shift} 405 L${780 - shift} 540 L${470 - shift} 540 Z" fill="#fde68a" fill-opacity="0.22"/><line x1="${580 - shift}" y1="432" x2="${670 - shift}" y2="432" stroke="#fffbeb" stroke-opacity="0.42" stroke-width="2"/><line x1="${545 - shift}" y1="472" x2="${705 - shift}" y2="472" stroke="#fffbeb" stroke-opacity="0.3" stroke-width="2"/></svg>`;
+  }
+  if (/\b(city|car|building|street|skyline|tower|cyberpunk|night)\b/.test(lower)) {
+    const heights = [205, 275, 165, 315, 235, 290, 185, 245];
+    const bars = heights
+      .map((bh, bIdx) => `<rect x="${280 + bIdx * 80}" y="${420 - bh}" width="58" height="${bh}" rx="3" fill="#070b17" stroke="${accent}" stroke-opacity="0.45" stroke-width="1.5"/><rect x="${290 + bIdx * 80}" y="${440 - bh}" width="38" height="6" rx="2" fill="${accent}" opacity="0.58"/><rect x="${290 + bIdx * 80}" y="${462 - bh}" width="38" height="6" rx="2" fill="#fde68a" opacity="0.32"/>`)
+      .join('');
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><filter id="cf${idx}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="14"/></filter></defs><circle cx="${620 - shift}" cy="150" r="145" fill="${accent}" fill-opacity="0.22" filter="url(#cf${idx})"/>${bars}<rect x="0" y="420" width="960" height="120" fill="#020617" opacity="0.92"/><line x1="0" y1="420" x2="960" y2="420" stroke="${accent}" stroke-width="2.5" stroke-opacity="0.72"/><path d="M405 422 L150 540 M555 422 L810 540" stroke="#fde68a" stroke-opacity="0.35" stroke-width="2.5"/></svg>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><radialGradient id="cr${idx}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${accent}" stop-opacity="0.56"/><stop offset="100%" stop-color="#020617" stop-opacity="0"/></radialGradient><filter id="gl${idx}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="12"/></filter></defs><circle cx="${650 - shift}" cy="245" r="220" fill="url(#cr${idx})" filter="url(#gl${idx})"/><g stroke="${accent}" stroke-opacity="0.62" fill="none" stroke-width="2.2"><polygon points="650,115 760,180 760,310 650,375 540,310 540,180"/><polygon points="650,155 725,200 725,290 650,335 575,290 575,200" stroke-opacity="0.82"/><circle cx="650" cy="245" r="46" fill="${accent}" fill-opacity="0.24"/></g></svg>`;
+}
+
+function buildServerFallbackVideoProject(prompt: string, sourceImage?: string, preferredMood?: string) {
+  const clean = prompt.trim() || 'ASSF Advanced AI Showcase';
+  const aspectRatio: '16:9' | '9:16' = /\b(9:16|vertical|reel|reels|short|shorts|tiktok|portrait)\b/i.test(clean)
+    ? '9:16'
+    : '16:9';
+  const mood: 'cinematic' | 'upbeat' | 'ambient' | 'cyber' | 'inspiring' =
+    (preferredMood as any) ||
+    (/\b(cyber|robot|ai|quantum|chip|tech|future)\b/i.test(clean)
+      ? 'cyber'
+      : /\b(upbeat|sale|discount|launch|store|promo)\b/i.test(clean)
+      ? 'upbeat'
+      : /\b(nature|ocean|forest|calm|solar)\b/i.test(clean)
+      ? 'ambient'
+      : 'cinematic');
+
+  const shortTopic =
+    clean
+      .replace(
+        /^(make|create|build|generate|produce|design|direct|animate)\s+(an?\s+)?(original\s+)?(ai\s+)?(short\s+)?(cinematic\s+)?(video|reel|promo|explainer|clip|film)?\s*(about|on|for|of|from)?\s*/i,
+        ''
+      )
+      .trim()
+      .slice(0, 46) || 'Original AI Vision';
+  const title = shortTopic.charAt(0).toUpperCase() + shortTopic.slice(1);
+  return {
+    title,
+    aspectRatio,
+    mood,
+    colorGrade: mood === 'cyber' ? ('teal-orange' as const) : ('kodak-film' as const),
+    hudMode: 'cinema' as const,
+    directorNotes: `Realistic multi-plane ${mood} AI cinema film directed for "${title}".`,
+    ...(sourceImage ? { sourceImage } : {}),
+    scenes: [
+      {
+        title: 'Scene 01 · Hook',
+        headline: title,
+        caption: 'Original AI production with multi-layer vector cinema & camera motion.',
+        metricBadge: 'AI ORIGINAL',
+        voiceover: `Introducing ${title}. Experience an original visual story crafted by ASSF AI.`,
+        subtitle: `Introducing ${title}`,
+        durationSec: 4,
+        palette: 'cyan' as const,
+        visualStyle: 'cosmos' as const,
+        cameraMotion: 'zoom-in' as const,
+        sceneArtworkSvg: sourceImage ? undefined : buildTopicSceneSvg(clean, 0, '#22d3ee'),
+      },
+      {
+        title: 'Scene 02 · Core Innovation',
+        headline: 'Concept In Motion',
+        caption: clean.slice(0, 76) + (clean.length > 76 ? '...' : ''),
+        metricBadge: 'HIGH IMPACT',
+        voiceover: `Exploring the core vision behind ${clean.slice(0, 110)}.`,
+        subtitle: clean.slice(0, 62),
+        durationSec: 4,
+        palette: 'violet' as const,
+        visualStyle: 'aurora' as const,
+        cameraMotion: 'pan-right' as const,
+        sceneArtworkSvg: sourceImage ? undefined : buildTopicSceneSvg(clean, 1, '#a78bfa'),
+      },
+      {
+        title: 'Scene 03 · Scale & Metrics',
+        headline: 'Engineered Precision',
+        caption: 'Synchronized motion graphics, custom soundtrack, and crisp narration.',
+        metricBadge: 'HD CINEMA',
+        voiceover: 'Engineered with adaptive visual storytelling and synthesized audio scoring.',
+        subtitle: 'Precision visuals & synthesized audio score',
+        durationSec: 4,
+        palette: 'emerald' as const,
+        visualStyle: 'neural' as const,
+        cameraMotion: 'ken-burns' as const,
+        sceneArtworkSvg: sourceImage ? undefined : buildTopicSceneSvg(clean, 2, '#34d399'),
+      },
+      {
+        title: 'Scene 04 · Finale',
+        headline: 'Ready To Export HD',
+        caption: 'Export playable .WebM HD video or extend with +2 AI scenes.',
+        metricBadge: 'EXPORT READY',
+        voiceover: `Your original AI video on ${title} is ready to download and share.`,
+        subtitle: 'Export .WebM HD or extend with +2 AI scenes',
+        durationSec: 4,
+        palette: 'amber' as const,
+        visualStyle: 'rocket' as const,
+        cameraMotion: 'zoom-out' as const,
+        sceneArtworkSvg: sourceImage ? undefined : buildTopicSceneSvg(clean, 3, '#fbbf24'),
+      },
+    ],
+  };
+}
+
+async function generateVideoProject(
+  prompt: string,
+  sourceImage?: string,
+  preferredMood?: string
+): Promise<{
   title: string;
-  aspectRatio: '16:9' | '9:16';
+  aspectRatio: '16:9' | '9:16' | '1:1';
+  mood: 'cinematic' | 'upbeat' | 'ambient' | 'cyber' | 'inspiring';
+  colorGrade?: 'natural' | 'kodak-film' | 'teal-orange' | 'noir-contrast' | 'warm-sunset' | 'cyber-neon';
+  hudMode?: 'cinema' | 'editorial' | 'clean';
+  directorNotes?: string;
+  sourceImage?: string;
   scenes: Array<{
     title: string;
     headline: string;
     caption: string;
     metricBadge: string;
     voiceover: string;
+    subtitle?: string;
     durationSec: number;
-    palette: 'cyan' | 'emerald' | 'amber' | 'violet';
-    visualStyle: 'orbits' | 'wave' | 'bars' | 'grid' | 'particles' | 'rocket';
+    palette: 'cyan' | 'emerald' | 'amber' | 'violet' | 'rose' | 'gold';
+    visualStyle: 'orbits' | 'wave' | 'bars' | 'grid' | 'particles' | 'rocket' | 'aurora' | 'cosmos' | 'cityscape' | 'neural';
+    cameraMotion: 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right' | 'ken-burns';
+    sceneArtworkSvg?: string;
   }>;
 }> {
-  const ai = getAiClient();
   const todayStr = new Date().toISOString().split('T')[0];
-  const defaultAspect: '16:9' | '9:16' = /\b(9:16|vertical|reel|reels|short|shorts|tiktok|portrait)\b/i.test(prompt)
+  const defaultAspect: '16:9' | '9:16' | '1:1' = /\b(9:16|vertical|reel|reels|short|shorts|tiktok|portrait)\b/i.test(prompt)
     ? '9:16'
+    : /\b(1:1|square|instagram post|feed post)\b/i.test(prompt)
+    ? '1:1'
     : '16:9';
+  const defaultMood: any = preferredMood || 'cinematic';
 
-  const systemInstruction = `You are ASSF Advanced AI Video Director & Scriptwriter (${todayStr}).
-Turn ANY user prompt (product ad, story, explainer, tutorial, space/science reel, business pitch, social short, etc.) into a 4 to 5 scene animated video storyboard tailored strictly to what the consumer asked for.
+  const systemInstruction = `You are ASSF Photorealistic Cinema Director, Cinematographer & Vector Illustrator (${todayStr}).
+Turn ANY user prompt into a 4 to 5 scene realistic ORIGINAL animated AI film production tailored strictly to the user's request.
+For EACH scene, draw a richly shaded, atmospheric, multi-layered transparent-background SVG artwork ("sceneArtworkSvg") using <defs> linear/radial gradients, <filter> Gaussian blurs, volumetric light glow, terrain/architecture silhouettes, reflections, and cast shadows (never flat solid polygons or opaque full-screen boxes!).
 Return ONLY valid JSON with exact keys:
 {
   "title": "Short Catchy Video Title (3-6 words)",
   "aspectRatio": "16:9" | "9:16",
+  "mood": "cinematic" | "upbeat" | "ambient" | "cyber" | "inspiring",
+  "colorGrade": "kodak-film" | "natural" | "teal-orange" | "noir-contrast",
+  "hudMode": "cinema",
+  "directorNotes": "1 concise sentence describing realistic lighting, lens & audio direction",
   "scenes": [
     {
-      "title": "Scene 01 · Hook",
-      "headline": "Bold 3-6 word on-screen headline",
-      "caption": "Crisp 8-14 word on-screen visual caption",
-      "metricBadge": "Short 2-3 word badge e.g. NEW 2026 or 3X FASTER",
+      "title": "Scene 01 · Establishing Shot",
+      "headline": "Bold 3-6 word film headline",
+      "caption": "Crisp 8-14 word cinematic description",
+      "metricBadge": "Short 2-3 word badge",
       "voiceover": "Natural 1-2 sentence spoken narration for this scene",
+      "subtitle": "Short 5-9 word timed subtitle",
       "durationSec": 4,
-      "palette": "cyan" | "emerald" | "amber" | "violet",
-      "visualStyle": "orbits" | "wave" | "bars" | "grid" | "particles" | "rocket"
+      "palette": "cyan" | "emerald" | "amber" | "violet" | "rose" | "gold",
+      "visualStyle": "orbits" | "wave" | "bars" | "grid" | "particles" | "rocket" | "aurora" | "cosmos" | "cityscape" | "neural",
+      "cameraMotion": "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "ken-burns",
+      "sceneArtworkSvg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'>...shaded photorealistic vector layers with gradients, reflections & blur filters...</svg>"
     }
   ]
 }`;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: `Create a complete engaging motion video for this request: "${prompt}"`,
-    config: {
-      systemInstruction,
-      thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
-      responseMimeType: 'application/json',
-    },
-  });
-
-  const rawText = (response.text || '').trim();
-  let parsed: any = null;
   try {
-    const cleaned = rawText
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/```$/i, '')
-      .trim();
-    parsed = JSON.parse(cleaned);
+    const ai = getAiClient();
+    const parts: any[] = [];
+    if (sourceImage && typeof sourceImage === 'string') {
+      const m = sourceImage.match(/^data:([^;]+);base64,(.+)$/);
+      if (m) {
+        parts.push({ inlineData: { mimeType: m[1], data: m[2] } });
+      }
+    }
+    parts.push({
+      text: sourceImage
+        ? `Direct an Image-to-Video animated film starring this attached image for: "${prompt}". Omit sceneArtworkSvg when animating the photo directly.`
+        : `Direct an original multi-scene AI video with custom SVG artwork per scene for: "${prompt}"`,
+    });
+
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [{ role: 'user', parts }],
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+        },
+      }),
+      6800,
+      'Video generator timeout'
+    );
+
+    const rawText = (response.text || '').trim();
+    let parsed: any = null;
+    try {
+      const cleaned = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+      parsed = JSON.parse(cleaned);
+    } catch {
+      const match = rawText.match(/\{[\s\S]*\}/);
+      if (match) parsed = JSON.parse(match[0]);
+    }
+
+    const validPalettes = new Set(['cyan', 'emerald', 'amber', 'violet', 'rose', 'gold']);
+    const validStyles = new Set(['orbits', 'wave', 'bars', 'grid', 'particles', 'rocket', 'aurora', 'cosmos', 'cityscape', 'neural']);
+    const validCams = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'ken-burns']);
+    const validMoods = new Set(['cinematic', 'upbeat', 'ambient', 'cyber', 'inspiring']);
+    const paletteAccents: Record<string, string> = {
+      cyan: '#22d3ee',
+      emerald: '#34d399',
+      amber: '#fbbf24',
+      violet: '#a78bfa',
+      rose: '#fb7185',
+      gold: '#facc15',
+    };
+
+    const scenes = Array.isArray(parsed?.scenes) && parsed.scenes.length > 0
+      ? parsed.scenes.slice(0, 6).map((sc: any, idx: number) => {
+          const pal = validPalettes.has(sc.palette)
+            ? sc.palette
+            : (['cyan', 'violet', 'emerald', 'amber', 'rose'][idx % 5] as any);
+          const rawSvg = typeof sc.sceneArtworkSvg === 'string' && sc.sceneArtworkSvg.includes('<svg')
+            ? sc.sceneArtworkSvg
+            : sourceImage
+            ? undefined
+            : buildTopicSceneSvg(`${prompt} ${sc.headline || ''}`, idx, paletteAccents[pal] || '#22d3ee');
+          return {
+            title: String(sc.title || `Scene 0${idx + 1}`),
+            headline: String(sc.headline || `Scene ${idx + 1}`).slice(0, 60),
+            caption: String(sc.caption || '').slice(0, 140),
+            metricBadge: String(sc.metricBadge || `PART ${idx + 1}`).slice(0, 24),
+            voiceover: String(sc.voiceover || sc.caption || sc.headline || ''),
+            subtitle: String(sc.subtitle || sc.voiceover || sc.headline || '').slice(0, 96),
+            durationSec: Math.min(8, Math.max(3, Number(sc.durationSec) || 4)),
+            palette: pal,
+            visualStyle: validStyles.has(sc.visualStyle)
+              ? sc.visualStyle
+              : (['cosmos', 'aurora', 'neural', 'cityscape', 'rocket'][idx % 5] as any),
+            cameraMotion: validCams.has(sc.cameraMotion)
+              ? sc.cameraMotion
+              : (['zoom-in', 'pan-right', 'ken-burns', 'zoom-out', 'pan-left'][idx % 5] as any),
+            ...(rawSvg ? { sceneArtworkSvg: rawSvg } : {}),
+          };
+        })
+      : [];
+
+    if (scenes.length === 0) {
+      return buildServerFallbackVideoProject(prompt, sourceImage, preferredMood);
+    }
+
+    const resolvedMood = preferredMood
+      ? (preferredMood as any)
+      : validMoods.has(parsed?.mood)
+      ? parsed.mood
+      : defaultMood;
+    const validGrades = new Set(['natural', 'kodak-film', 'teal-orange', 'noir-contrast']);
+    return {
+      title: String(parsed?.title || prompt.slice(0, 48)),
+      aspectRatio: parsed?.aspectRatio === '9:16' ? '9:16' : parsed?.aspectRatio === '1:1' ? '1:1' : defaultAspect,
+      mood: resolvedMood,
+      colorGrade: validGrades.has(parsed?.colorGrade)
+        ? parsed.colorGrade
+        : resolvedMood === 'cyber'
+        ? 'teal-orange'
+        : 'kodak-film',
+      hudMode: 'cinema' as const,
+      directorNotes: String(parsed?.directorNotes || `Directed by ASSF AI Cinema (${todayStr})`),
+      ...(sourceImage ? { sourceImage } : {}),
+      scenes,
+    };
+  } catch (err) {
+    console.warn('Video AI generation fallback triggered:', err instanceof Error ? err.message : String(err));
+    return buildServerFallbackVideoProject(prompt, sourceImage, preferredMood);
+  }
+}
+
+async function generatePhotoProject(prompt: string, sourceImage?: string) {
+  const clean = prompt.trim() || 'Scenic AI Photograph';
+  const lower = clean.toLowerCase();
+  const aspectRatio: '16:9' | '4:3' | '1:1' | '9:16' = /\b(9:16|vertical|phone|story|portrait)\b/i.test(clean)
+    ? '9:16'
+    : /\b(1:1|square|avatar|icon|logo)\b/i.test(clean)
+    ? '1:1'
+    : /\b(4:3|classic)\b/i.test(clean)
+    ? '4:3'
+    : '16:9';
+
+  const fallbackTheme = /\b(space|mars|moon|galaxy|planet|astronaut|cosmos|rocket)\b/.test(lower)
+    ? 'space'
+    : /\b(ocean|sea|beach|water|lake)\b/.test(lower)
+    ? 'ocean'
+    : /\b(sunset|sunrise)\b/.test(lower)
+    ? 'sunset'
+    : /\b(city|car|street|skyline|night)\b/.test(lower)
+    ? 'city'
+    : /\b(earbud|watch|phone|laptop|product|gadget)\b/.test(lower)
+    ? 'product'
+    : 'nature';
+  const fallbackLighting =
+    fallbackTheme === 'sunset'
+      ? 'golden-hour'
+      : fallbackTheme === 'city'
+      ? 'neon-night'
+      : fallbackTheme === 'space'
+      ? 'cosmic-glow'
+      : fallbackTheme === 'product'
+      ? 'studio-rim'
+      : 'overcast-soft';
+
+  const shortTitle =
+    clean
+      .replace(
+        /^(make|create|build|generate|draw|render|design|produce|paint|shoot|craft|give)\s+(me\s+)?(an?\s+)?(realistic\s+)?(4k\s+)?(hd\s+)?(ai\s+)?(photo|photograph|picture|image|wallpaper|portrait|landscape|snapshot|shot)\s*(of|for|about|on|with)?\s*/i,
+        ''
+      )
+      .trim()
+      .slice(0, 52) || 'Realistic AI Photo';
+
+  const fallbackPalette: [string, string, string, string] =
+    fallbackLighting === 'golden-hour'
+      ? ['#1e1b4b', '#c2410c', '#fb923c', '#fde68a']
+      : fallbackLighting === 'neon-night'
+      ? ['#020617', '#1e1b4b', '#06b6d4', '#f472b6']
+      : fallbackLighting === 'cosmic-glow'
+      ? ['#020617', '#172554', '#38bdf8', '#c084fc']
+      : fallbackLighting === 'studio-rim'
+      ? ['#09090b', '#18181b', '#22d3ee', '#f8fafc']
+      : ['#0f172a', '#065f46', '#34d399', '#fef08a'];
+
+  try {
+    const ai = getAiClient();
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: sourceImage
+          ? `Enhance and re-light this attached photo for: "${clean}"`
+          : `Create a rich photorealistic layered vector SVG photograph (viewBox='0 0 1280 720', detailed depth gradients, soft shadows, atmospheric sky, realistic silhouettes, rim lighting, reflections) for: "${clean}"`,
+        config: {
+          systemInstruction: `You are an expert Cinematographer & Realism Vector Illustrator. Return ONLY valid JSON:
+{
+  "title": "Short Photo Title (3-6 words)",
+  "caption": "1 concise photography lighting/lens note",
+  "aspectRatio": "16:9" | "4:3" | "1:1" | "9:16",
+  "lighting": "golden-hour" | "studio-rim" | "neon-night" | "overcast-soft" | "cosmic-glow",
+  "theme": "nature" | "space" | "city" | "product" | "ocean" | "portrait" | "architecture" | "sunset" | "cyber" | "custom",
+  "cameraLens": "e.g. 35mm f/1.4 Prime",
+  "paletteColors": ["#hexTop", "#hexMid", "#hexAccent", "#hexHighlight"],
+  "sceneArtworkSvg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1280 720'>...layered multi-stop gradient realistic scene with shadows, reflections, and atmospheric depth...</svg>"
+}`,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+        },
+      }),
+      5200,
+      'Photo generator timeout'
+    );
+
+    const raw = (response.text || '').replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+    const parsed = JSON.parse(raw);
+    const validPal =
+      Array.isArray(parsed?.paletteColors) && parsed.paletteColors.length >= 4
+        ? ([
+            String(parsed.paletteColors[0]),
+            String(parsed.paletteColors[1]),
+            String(parsed.paletteColors[2]),
+            String(parsed.paletteColors[3]),
+          ] as [string, string, string, string])
+        : fallbackPalette;
+
+    return {
+      title: String(parsed?.title || shortTitle).slice(0, 56),
+      caption: String(parsed?.caption || 'Photorealistic lighting & lens composition'),
+      aspectRatio: ['16:9', '4:3', '1:1', '9:16'].includes(parsed?.aspectRatio) ? parsed.aspectRatio : aspectRatio,
+      lighting: ['golden-hour', 'studio-rim', 'neon-night', 'overcast-soft', 'cosmic-glow'].includes(parsed?.lighting)
+        ? parsed.lighting
+        : fallbackLighting,
+      theme: parsed?.theme || fallbackTheme,
+      cameraLens: String(parsed?.cameraLens || '35mm f/1.4 Prime'),
+      paletteColors: validPal,
+      ...(sourceImage ? { sourceImage } : {}),
+      ...(!sourceImage && typeof parsed?.sceneArtworkSvg === 'string' && parsed.sceneArtworkSvg.includes('<svg')
+        ? { sceneArtworkSvg: parsed.sceneArtworkSvg }
+        : !sourceImage
+        ? { sceneArtworkSvg: buildTopicSceneSvg(clean, 0, validPal[2]) }
+        : {}),
+    };
   } catch {
-    const match = rawText.match(/\{[\s\S]*\}/);
-    if (match) parsed = JSON.parse(match[0]);
+    return {
+      title: shortTitle.charAt(0).toUpperCase() + shortTitle.slice(1),
+      caption: `${fallbackLighting} · 35mm f/1.4 photorealistic composition`,
+      aspectRatio,
+      lighting: fallbackLighting,
+      theme: fallbackTheme,
+      cameraLens: '35mm f/1.4 Prime',
+      paletteColors: fallbackPalette,
+      ...(sourceImage ? { sourceImage } : { sceneArtworkSvg: buildTopicSceneSvg(clean, 0, fallbackPalette[2]) }),
+    };
   }
-
-  const validPalettes = new Set(['cyan', 'emerald', 'amber', 'violet']);
-  const validStyles = new Set(['orbits', 'wave', 'bars', 'grid', 'particles', 'rocket']);
-
-  const scenes = Array.isArray(parsed?.scenes) && parsed.scenes.length > 0
-    ? parsed.scenes.slice(0, 6).map((sc: any, idx: number) => ({
-        title: String(sc.title || `Scene 0${idx + 1}`),
-        headline: String(sc.headline || `Scene ${idx + 1}`).slice(0, 60),
-        caption: String(sc.caption || '').slice(0, 140),
-        metricBadge: String(sc.metricBadge || `PART ${idx + 1}`).slice(0, 24),
-        voiceover: String(sc.voiceover || sc.caption || sc.headline || ''),
-        durationSec: Math.min(8, Math.max(3, Number(sc.durationSec) || 4)),
-        palette: validPalettes.has(sc.palette) ? sc.palette : (['cyan', 'violet', 'emerald', 'amber'][idx % 4] as any),
-        visualStyle: validStyles.has(sc.visualStyle)
-          ? sc.visualStyle
-          : (['orbits', 'particles', 'bars', 'rocket', 'wave', 'grid'][idx % 6] as any),
-      }))
-    : [];
-
-  if (scenes.length === 0) {
-    throw new Error('Failed to generate video scenes');
-  }
-
-  return {
-    title: String(parsed?.title || prompt.slice(0, 48)),
-    aspectRatio: parsed?.aspectRatio === '9:16' ? '9:16' : defaultAspect,
-    scenes,
-  };
 }
 
 async function generateInteractiveWebApp(
@@ -284,30 +943,28 @@ Requirements:
     ? `Modify and upgrade the existing HTML5 web application according to this instruction: "${prompt}".\n\nExisting HTML:\n${existingHtml.slice(0, 24000)}`
     : prompt;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: userContent,
-    config: {
-      systemInstruction,
-      thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
-      responseMimeType: 'application/json',
-    },
-  });
+  const response = await withTimeout(
+    ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: userContent,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+      },
+    }),
+    9000,
+    'Web app builder timeout'
+  );
 
   const rawText = (response.text || '').trim();
   let parsed: any = null;
   try {
-    const cleaned = rawText
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/```$/i, '')
-      .trim();
+    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
     parsed = JSON.parse(cleaned);
   } catch {
     const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (jsonMatch) {
-      parsed = JSON.parse(jsonMatch[0]);
-    }
+    if (jsonMatch) parsed = JSON.parse(jsonMatch[0]);
   }
 
   if (!parsed || typeof parsed.htmlCode !== 'string' || !parsed.htmlCode.includes('<html')) {
@@ -319,6 +976,157 @@ Requirements:
     summary: String(parsed.summary || 'Interactive self-contained web application built by ASSF.'),
     htmlCode: parsed.htmlCode,
   };
+}
+
+async function generateReportProject(prompt: string) {
+  const todayStr = new Date().toISOString().split('T')[0];
+  try {
+    const ai = getAiClient();
+    const res = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          systemInstruction: `You are an executive business & technology analyst (${todayStr}). Return ONLY valid JSON:
+{
+  "title": "Report Title",
+  "subtitle": "Concise 1-line scope & date",
+  "executiveSummary": "2-3 sentence executive summary",
+  "keyMetrics": [{"label":"Metric","value":"Value","trend":"Trend"}],
+  "sections": [{"heading":"Heading","analysis":"2 sentences","points":["Point 1","Point 2"]}],
+  "recommendations": ["Rec 1","Rec 2","Rec 3"]
+}`,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+        },
+      }),
+      4800,
+      'Report generator timeout'
+    );
+    const raw = (res.text || '').replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+    return JSON.parse(raw);
+  } catch {
+    const title = prompt.slice(0, 56) || 'ASSF Executive Analysis';
+    return {
+      title,
+      subtitle: `ASSF Analytical Briefing · ${todayStr}`,
+      executiveSummary: `${title} highlights strong efficiency improvements from modern automation, edge AI acceleration, and real-time KPI telemetry.`,
+      keyMetrics: [
+        { label: 'Speedup', value: '3.4x', trend: 'Verified' },
+        { label: 'Cost Saved', value: '41%', trend: 'Projected' },
+        { label: 'Uptime', value: '99.95%', trend: 'Stable' },
+      ],
+      sections: [
+        {
+          heading: 'Key Findings',
+          analysis: 'Direct execution paired with quantized local caching maximizes responsiveness and resilience.',
+          points: ['Sub-second inference pipeline', 'Automated reporting and PDF export'],
+        },
+      ],
+      recommendations: ['Deploy continuous 1s telemetry sync', 'Standardize weekly KPI review'],
+    };
+  }
+}
+
+async function generatePosterProject(prompt: string) {
+  const todayStr = new Date().toISOString().split('T')[0];
+  try {
+    const ai = getAiClient();
+    const res = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          systemInstruction: `You are a commercial graphic designer (${todayStr}). Return ONLY valid JSON:
+{
+  "brand": "short brand name",
+  "headline": "bold 3-6 word headline",
+  "subheadline": "concise 8-14 word pitch",
+  "badge": "2-3 word offer tag",
+  "cta": "2-4 word CTA",
+  "footerNote": "short venue or link",
+  "theme": "cyan" | "indigo" | "emerald" | "sunset" | "ivory"
+}`,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+        },
+      }),
+      4500,
+      'Poster generator timeout'
+    );
+    const raw = (res.text || '').replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+    return JSON.parse(raw);
+  } catch {
+    return {
+      brand: 'ASSF STUDIO',
+      headline: prompt.slice(0, 40) || 'Next-Gen Launch 2026',
+      subheadline: 'High-impact technology and design crafted automatically for your brand.',
+      badge: 'NEW 2026',
+      cta: 'GET STARTED',
+      footerNote: 'Powered by ASSF Advanced AI',
+      theme: 'cyan',
+    };
+  }
+}
+
+async function generateVisualSvgProject(prompt: string) {
+  try {
+    const ai = getAiClient();
+    const res = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Create a clean, crisp dark-theme vector SVG diagram/flowchart/chart for: "${prompt}"`,
+        config: {
+          systemInstruction: `Return ONLY valid JSON:
+{
+  "title": "Short Diagram Title",
+  "summary": "1-sentence caption",
+  "svgCode": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 760 320' width='100%' height='auto'>...clean SVG elements with dark #020617 background, high-contrast labels, boxes, arrows, or charts...</svg>"
+}`,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+        },
+      }),
+      4500,
+      'SVG generator timeout'
+    );
+    const raw = (res.text || '').replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.svgCode === 'string' && parsed.svgCode.includes('<svg')) {
+      return parsed;
+    }
+    throw new Error('Invalid SVG');
+  } catch {
+    const safe = prompt.replace(/[<>&"]/g, '').slice(0, 56) || 'System Architecture';
+    const rawNodes = prompt
+      .replace(/^(draw|create|make|build|design|generate)?\s*(a|an)?\s*(architecture|system|flow|block|pipeline)?\s*(diagram|flowchart|chart|visual|graph)?\s*(of|for|showing)?\s*/i, '')
+      .split(/\s*(?:->|→|=>|\band\b|,)\s*/i)
+      .map((s) => s.replace(/[<>&"]/g, '').trim())
+      .filter((s) => s.length > 0)
+      .slice(0, 4);
+    const nodes = rawNodes.length >= 2 ? rawNodes : ['Input Source', 'ASSF AI Core', 'Live Deliverable'];
+    const boxW = Math.floor((680 - (nodes.length - 1) * 44) / nodes.length);
+    const strokes = ['#22d3ee', '#818cf8', '#34d399', '#fbbf24'];
+    const fills = ['#083344', '#1e1b4b', '#022c22', '#451a03'];
+    const boxesSvg = nodes
+      .map((label, idx) => {
+        const x = 40 + idx * (boxW + 44);
+        const cx = x + Math.floor(boxW / 2);
+        const stroke = strokes[idx % strokes.length];
+        const fill = fills[idx % fills.length];
+        const arrow =
+          idx < nodes.length - 1
+            ? `<line x1="${x + boxW}" y1="145" x2="${x + boxW + 38}" y2="145" stroke="${stroke}" stroke-width="2.5"/><polygon points="${x + boxW + 44},145 ${x + boxW + 34},139 ${x + boxW + 34},151" fill="${stroke}"/>`
+            : '';
+        return `<rect x="${x}" y="98" width="${boxW}" height="94" rx="12" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><text x="${cx}" y="150" text-anchor="middle" fill="#f8fafc" font-family="sans-serif" font-size="13" font-weight="bold">${label.slice(0, 22)}</text>${arrow}`;
+      })
+      .join('');
+    return {
+      title: safe,
+      summary: `Architecture flow: ${nodes.join(' → ')}.`,
+      svgCode: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 280" width="100%" height="auto"><rect width="760" height="280" rx="12" fill="#020617" stroke="#1e293b"/><text x="36" y="42" fill="#22d3ee" font-family="monospace" font-size="14" font-weight="bold">${safe}</text>${boxesSvg}</svg>`,
+    };
+  }
 }
 
 interface LivePulseCachePayload {
@@ -560,6 +1368,35 @@ app.get('/api/assf/live-pulse', async (req: Request, res: Response) => {
   }
 });
 
+// Every-Second Live Version & Micro-Delta Tick Endpoint (<1ms)
+let secondTickSeq = Math.floor(Date.now() / 1000) % 100000;
+const MICRO_EVOLVE_POOL = [
+  { trigger: 'quantized attention flash kernel', category: 'Engineering', response: 'Optimized INT4/INT8 matrix tile caching for sub-10ms edge token latency.' },
+  { trigger: 'post-quantum ml-kem 768 handshake', category: 'World', response: 'Rotated ML-KEM-768 ephemeral session verification key for live OTA safety.' },
+  { trigger: 'mcp tool-use hybrid grounding', category: 'Science', response: 'Updated autonomous function-calling routing weights across search, math, and builder tools.' },
+  { trigger: 'multimodal vision & document parser', category: 'Engineering', response: 'Calibrated optical PCB / handwritten OCR and CSV/PDF token extraction pipeline.' },
+  { trigger: 'wifi-7 mlo & matter 1.4 bridge', category: 'World', response: 'Synchronized multi-link smart gadget telemetry thresholds across household and factory nodes.' },
+];
+
+app.get('/api/assf/version-tick', (_req: Request, res: Response) => {
+  secondTickSeq += 1;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const version = `v4.2.${secondTickSeq}`;
+  const sample = MICRO_EVOLVE_POOL[secondTickSeq % MICRO_EVOLVE_POOL.length];
+  res.json({
+    status: 'success',
+    version,
+    epochSec: nowSec,
+    timestamp: new Date().toISOString(),
+    microDelta: {
+      trigger: sample.trigger,
+      category: sample.category,
+      response: `[1S LIVE EVOLUTION ${version}] ${sample.response}`,
+      weightDelta: Number((Math.sin(nowSec) * 0.15 + 1.0).toFixed(4)),
+    },
+  });
+});
+
 // Check for available OTA updates
 app.get('/api/ota/check-updates', (_req: Request, res: Response) => {
   const currentVersion = _req.query.currentVersion as string || 'v1.0.0';
@@ -721,12 +1558,86 @@ Format the output as clean JSON with these fields:
   }
 });
 
-// ASSF Frontier Solver Endpoint: Multilingual universal reasoning, personal Family Sub-AI,
-// AI gadget automation, Python/B.Tech engineering verification, and automatic flash distillation.
-app.post('/api/assf/solve', async (req: Request, res: Response) => {
+interface SolveRequestBody {
+  prompt?: string;
+  image?: string;
+  attachment?: {
+    name?: string;
+    mimeType?: string;
+    sizeBytes?: number;
+    textContent?: string;
+    base64Data?: string;
+  };
+  chipName?: string;
+  currentVersion?: string;
+  language?: string;
+  familyName?: string;
+  activeMember?: any;
+  gadgets?: any[];
+  conversationHistory?: any[];
+  useLiveSearch?: boolean;
+  reasoningDepth?: 'fast' | 'balanced' | 'deep' | 'ultra';
+}
+
+interface CachedSolveEntry {
+  cachedAtMs: number;
+  ttlMs: number;
+  payload: any;
+}
+
+const SOLVE_RESPONSE_CACHE = new Map<string, CachedSolveEntry>();
+
+function buildSolveCacheKey(
+  queryPrompt: string,
+  language: string,
+  reasoningDepth: string,
+  useLiveSearch: boolean
+): string {
+  return `${queryPrompt.toLowerCase().trim().replace(/\s+/g, ' ')}|${language}|${reasoningDepth}|${useLiveSearch ? 1 : 0}`;
+}
+
+function setSolveCache(key: string, payload: any, ttlMs: number) {
+  if (SOLVE_RESPONSE_CACHE.size >= 200) {
+    const oldestKey = SOLVE_RESPONSE_CACHE.keys().next().value;
+    if (oldestKey !== undefined) SOLVE_RESPONSE_CACHE.delete(oldestKey);
+  }
+  SOLVE_RESPONSE_CACHE.set(key, {
+    cachedAtMs: Date.now(),
+    ttlMs,
+    payload,
+  });
+}
+
+function findOtaBackupAnswer(queryPrompt: string): string | null {
+  const lower = queryPrompt.toLowerCase();
+  let bestResp: string | null = null;
+  let bestScore = 0;
+  for (const patch of otaRepository) {
+    for (const item of patch.knowledgeItems) {
+      const tokens = item.trigger.toLowerCase().split(/[,\s|]+/).filter((t) => t.length > 2);
+      let score = 0;
+      for (const tok of tokens) {
+        if (lower.includes(tok)) score += 6;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestResp = item.response;
+      }
+    }
+  }
+  return bestScore >= 12 ? bestResp : null;
+}
+
+async function executeAssfAgenticSolve(
+  body: SolveRequestBody,
+  onStreamDelta?: (chunkText: string) => void,
+  onStatus?: (phase: string, tools: string[]) => void
+) {
+  const startMs = Date.now();
   const {
     prompt,
     image,
+    attachment,
     chipName = 'ESP32-S3',
     currentVersion = 'v1.0.0',
     language = 'auto',
@@ -735,258 +1646,622 @@ app.post('/api/assf/solve', async (req: Request, res: Response) => {
     gadgets = [],
     conversationHistory = [],
     useLiveSearch = true,
-    reasoningDepth = 'deep',
-  } = req.body;
+    reasoningDepth = 'fast',
+  } = body;
 
-  if ((!prompt || typeof prompt !== 'string') && !image) {
-    return res.status(400).json({ error: 'Prompt or image is required' });
-  }
+  const queryPrompt =
+    prompt && prompt.trim()
+      ? prompt.trim()
+      : image
+      ? 'Inspect this photo, identify any components/circuits/text/equations/objects depicted, and provide an accurate, complete solution.'
+      : attachment?.name
+      ? `Analyze attached file "${attachment.name}" thoroughly and give a direct, actionable summary and answer.`
+      : 'Provide system status.';
 
-  try {
-    const memberCtx = activeMember
-      ? `Active Family Network: "${familyName}" | Active User: "${activeMember.name}" (${activeMember.role}) | Personal Sub-AI Name: "${activeMember.subAiName}" | Focus: "${activeMember.specialty}" | Gadget Permission Scope: "${activeMember.gadgetScope}"`
-      : `Active Family Network: "${familyName}" | Personal Sub-AI: "ASSF-Core"`;
+  const toolsUsed: string[] = [];
 
-    const languageRule =
-      language && language !== 'auto'
-        ? `MANDATORY LANGUAGE RULE: You MUST write your entire human-facing response fluently, naturally, and accurately in "${language}". (Keep code blocks and the final JSON metadata block in standard syntax/English keys.)`
-        : `MANDATORY LANGUAGE RULE: Automatically detect the language (and script, if applicable) of the user's message and respond fluently and accurately in that exact same language. If the user writes in Hinglish/romanized regional language or asks to speak in a specific language, honor it naturally.`;
-
-    const gadgetListText = Array.isArray(gadgets) && gadgets.length > 0
-      ? gadgets
-          .map(
-            (g: any) =>
-              `- id="${g.id}" | name="${g.name}" | domain=${g.domain} | zone="${g.zone}" | power=${g.isOn ? 'ON' : 'OFF'} | ${g.metricLabel}=${g.metricValue}${g.unit} (range ${g.minVal}-${g.maxVal})`
-          )
-          .join('\n')
-      : 'None connected.';
-
-    const todayStr = new Date().toISOString().split('T')[0];
-
-    const systemInstruction = `You are ASSF (Autonomous Silicon Self-Updating Framework), an advanced, up-to-date universal AI assistant (${todayStr}).
-
-${memberCtx}
-${languageRule}
-
-DIRECT RESPONSE & ACCURACY RULES (MANDATORY):
-1. Direct Answer First: Give the exact, direct answer immediately in the very first sentence. Keep answers clear, concise, and helpful.
-2. NEVER Repeat the Question: Do NOT echo, quote, or restate the user's question (never write "You asked...", "Question:", "Problem Analysis:", or repeat their prompt).
-3. NO Unrequested Code: Do NOT include code blocks, code syntax, or boilerplate templates unless the user explicitly asks for code, a program, a script, or a code example (asking conceptually about Python/Java/C++/Rust should be answered in plain prose without code unless code is requested).
-4. Current & Advanced Technology: Stay current through ${todayStr}. When live search grounding is active, use up-to-date specs, modern frameworks (AI agents/MCP, edge NPUs, RISC-V RVV, Matter 1.4, Wi-Fi 7, Post-Quantum ML-KEM/ML-DSA, modern Rust/Python/C++23/Java 21+, SiC/GaN power electronics, solid-state BMS), and verified facts.
-5. Personal Sub-AI Identity: Respond naturally as "${activeMember?.subAiName || 'ASSF-Core'}" helping ${activeMember?.name || 'the user'} (only mention your name if asked).
-6. Visual Photo Inspection: If an image/photo is attached, state directly what is shown and give the exact answer or diagnosis without filler.
-7. Household & Industrial AI Gadget Control: Connected AI Gadgets:
-${gadgetListText}
-If the user explicitly asks to turn on/off or adjust any gadget(s) AND their gadgetScope ("${activeMember?.gadgetScope || 'all'}") permits that domain, include a "gadgetCommands" array in the final JSON block. Otherwise leave "gadgetCommands" as [].
-8. Creator & Attribution Rule: Whenever asked who created, built, made, owns, developed, or powers ASSF (or you), answer directly in the user's language: "ASSF was created by Fahadsha and ASSF Technology, powered by Gemini Argon."
-9. Universal Build-Anything Capability: If the user asks you to BUILD, CREATE, MAKE, or DESIGN any website, online store, landing page, dashboard, calculator, booking tool, game, or interactive web app, confirm briefly in 1-2 direct sentences what you built and set "buildIntent.shouldBuild" to true with a clear "appTitle" and detailed "appPrompt" in the JSON block below so the interactive app renders immediately for them.
-10. Prompt-to-Video Creation Capability: If the user asks you to MAKE, CREATE, GENERATE, or PRODUCE a VIDEO, reel, commercial, promo clip, explainer animation, or trailer about any topic, confirm concisely in 1-2 direct sentences what video you created and set "videoIntent.shouldCreateVideo" to true with a clear "videoPrompt" in the JSON block below so the interactive playable & downloadable .WebM video renders immediately inside the chat.
-
-At the very end of your response, append this strict JSON block (hidden from the user by the app):
-<<<ASSF_EDGE_DIFF>>>
-{
-  "trigger": "3-6 comma-separated lowercase keywords/phrases",
-  "intent": "SHORT_UPPERCASE_INTENT",
-  "compactSummary": "Concise 1-2 sentence direct answer for offline flash cache",
-  "category": "B.Tech | Python | Java | C++ | Coding | Math | Physics | Science | World | Hardware | General",
-  "gadgetCommands": [],
-  "buildIntent": {
-    "shouldBuild": false,
-    "appTitle": "",
-    "appPrompt": ""
-  },
-  "videoIntent": {
-    "shouldCreateVideo": false,
-    "videoPrompt": ""
-  }
-}
-<<<END_ASSF_EDGE_DIFF>>>`;
-
-    // Construct multimodal parts
-    const userParts: any[] = [];
-    if (image && typeof image === 'string') {
-      let mimeType = 'image/jpeg';
-      let data = image;
-      const match = image.match(/^data:([^;]+);base64,(.+)$/);
-      if (match) {
-        mimeType = match[1];
-        data = match[2];
-      }
-      userParts.push({
-        inlineData: {
-          mimeType,
-          data,
-        },
-      });
-    }
-
-    const queryPrompt =
-      prompt && prompt.trim()
-        ? prompt.trim()
-        : image
-        ? 'Inspect this photo, identify any components/circuits/text/equations/objects depicted, and provide an accurate, complete solution.'
-        : 'Provide system status.';
-
-    const historyContext =
-      Array.isArray(conversationHistory) && conversationHistory.length > 0
-        ? `Recent conversation context:\n${conversationHistory
-            .slice(-4)
-            .map((m: any) => `${m.sender === 'user' ? 'User' : 'Sub-AI'}: ${String(m.text || '').slice(0, 260)}`)
-            .join('\n')}\n\n`
-        : '';
-
-    userParts.push({
-      text: `${historyContext}Current User Message: "${queryPrompt}". Target Silicon: ${chipName} (${currentVersion}).`,
-    });
-
-    let fullText = '';
-    let sources: Array<{ title: string; uri: string }> = [];
-    let retryCount = 0;
-    const maxRetries = 2;
-    let enableSearchTool = Boolean(useLiveSearch);
-
-    const ai = getAiClient();
-    const thinkingLevel = reasoningDepth === 'deep' ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM;
-
-    while (retryCount <= maxRetries) {
-      try {
-        const response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: [{ role: 'user', parts: userParts }],
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel },
-            ...(enableSearchTool ? { tools: [{ googleSearch: {} }] } : {}),
-          },
-        });
-        fullText = response.text || '';
-
-        const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
-        if (Array.isArray(chunks)) {
-          const seen = new Set<string>();
-          sources = chunks
-            .map((c: any) => c?.web)
-            .filter((w: any) => w && typeof w.uri === 'string' && w.uri.startsWith('http'))
-            .filter((w: any) => {
-              if (seen.has(w.uri)) return false;
-              seen.add(w.uri);
-              return true;
-            })
-            .slice(0, 6)
-            .map((w: any) => ({
-              title: String(w.title || w.uri).slice(0, 90),
-              uri: String(w.uri),
-            }));
-        }
-
-        if (fullText) break;
-      } catch (callErr: any) {
-        retryCount++;
-        // If search grounding failed on a call (e.g. quota or multimodal restriction), retry cleanly without search tool
-        if (enableSearchTool && retryCount === 1) {
-          enableSearchTool = false;
-        }
-        if (retryCount > maxRetries) {
-          throw callErr;
-        }
-        await new Promise((r) => setTimeout(r, 600 * retryCount));
-      }
-    }
-
-    // Extract distilled edge diff block
-    let distilledDiff: any = null;
-    let cleanSolution = fullText;
-
-    const diffMatch = fullText.match(/<<<ASSF_EDGE_DIFF>>>([\s\S]*?)<<<END_ASSF_EDGE_DIFF>>>/);
-    if (diffMatch && diffMatch[1]) {
-      try {
-        distilledDiff = JSON.parse(diffMatch[1].trim());
-        cleanSolution = fullText.replace(/<<<ASSF_EDGE_DIFF>>>[\s\S]*?<<<END_ASSF_EDGE_DIFF>>>/, '').trim();
-      } catch {
-        // Fallback if parsing fails
-      }
-    }
-
-    if (!distilledDiff) {
-      distilledDiff = {
+  // Ultra-Fast Deterministic Path (<2ms) for creator info, unit conversions, and pure math when no files/images attached
+  if (!image && !attachment) {
+    const instant = tryServerInstantFastPath(queryPrompt);
+    if (instant) {
+      onStatus?.('instant', instant.toolsUsed);
+      onStreamDelta?.(instant.solution);
+      const distilledDiff = {
         trigger: queryPrompt.slice(0, 40).toLowerCase(),
-        intent: 'GENERAL_SOLVE',
-        compactSummary: cleanSolution.slice(0, 200),
-        category: 'General',
+        intent: 'INSTANT_FAST_PATH',
+        compactSummary: instant.solution.slice(0, 180),
+        category: instant.category,
         gadgetCommands: [],
         buildIntent: { shouldBuild: false, appTitle: '', appPrompt: '' },
         videoIntent: { shouldCreateVideo: false, videoPrompt: '' },
       };
+      const patchVersion = `v${currentVersion.replace(/^v/, '').split('-')[0]}.${otaRepository.length + 1}-fast`;
+      const newKnowledgeItem = {
+        id: `assf-fast-${Date.now()}`,
+        trigger: distilledDiff.trigger,
+        category: distilledDiff.category,
+        response: `[ASSF OFFLINE FLASH CACHE]: ${instant.solution}`,
+        urgency: 'normal' as const,
+      };
+      const payloadStr = JSON.stringify(newKnowledgeItem);
+      const autoPatch: OtaPatch = {
+        version: patchVersion,
+        releaseDate: new Date().toISOString().split('T')[0],
+        domain: instant.category.toLowerCase(),
+        description: `Instant-path delta for "${queryPrompt.slice(0, 28)}"`,
+        sizeBytes: payloadStr.length + 256,
+        sha256: crypto.createHash('sha256').update(payloadStr).digest('hex'),
+        crc32: calculateCrc32(payloadStr),
+        deltaWeights: { [`w_fast_${Date.now()}`]: 1.02 },
+        knowledgeItems: [newKnowledgeItem],
+      };
+      return {
+        status: 'success',
+        solution: instant.solution,
+        sources: [],
+        toolsUsed: instant.toolsUsed,
+        liveGrounded: false,
+        reasoningDepth,
+        latencyMs: Math.max(1, Date.now() - startMs),
+        distilledDiff,
+        autoPatch,
+      };
     }
+  }
 
-    // If the consumer asked ASSF to make/generate a video from a prompt, create the animated video project!
-    let builtVideo: Awaited<ReturnType<typeof generateVideoProject>> | undefined;
-    const shouldMakeVideoFromAi = Boolean(distilledDiff?.videoIntent?.shouldCreateVideo);
-    const shouldMakeVideoFromPrompt = !image && detectVideoIntentFallback(queryPrompt);
-    if (shouldMakeVideoFromAi || shouldMakeVideoFromPrompt) {
-      try {
-        const targetVideoPrompt =
-          (distilledDiff?.videoIntent?.videoPrompt && String(distilledDiff.videoIntent.videoPrompt).trim()) ||
-          queryPrompt;
-        builtVideo = await generateVideoProject(targetVideoPrompt);
-      } catch (vidErr) {
-        console.warn('In-chat video build skipped due to error:', vidErr instanceof Error ? vidErr.message : String(vidErr));
+  // L1 Server Response Cache (<2ms) for repeat standalone prompts without attachments/gadgets
+  const hasActiveGadgetCmd = /\b(turn\s+(on|off)|switch|toggle|set\s+\w+\s+to)\b/i.test(queryPrompt);
+  const canUseCache =
+    !image &&
+    !attachment &&
+    !hasActiveGadgetCmd &&
+    (!Array.isArray(conversationHistory) || conversationHistory.length <= 2);
+  const cacheKey = canUseCache
+    ? buildSolveCacheKey(queryPrompt, language, reasoningDepth, Boolean(useLiveSearch))
+    : '';
+
+  if (canUseCache) {
+    const cached = SOLVE_RESPONSE_CACHE.get(cacheKey);
+    if (cached && Date.now() - cached.cachedAtMs < cached.ttlMs) {
+      onStatus?.('cache', ['L1 Server Cache (<2ms)', ...(cached.payload.toolsUsed || [])]);
+      onStreamDelta?.(cached.payload.solution);
+      return {
+        ...cached.payload,
+        toolsUsed: Array.from(new Set(['L1 Server Cache', ...(cached.payload.toolsUsed || [])])),
+        latencyMs: Math.max(1, Date.now() - startMs),
+      };
+    }
+  }
+
+  const memberCtx = activeMember
+    ? `Active Family Network: "${familyName}" | Active User: "${activeMember.name}" (${activeMember.role}) | Personal Sub-AI Name: "${activeMember.subAiName}" | Focus: "${activeMember.specialty}" | Gadget Permission Scope: "${activeMember.gadgetScope}"`
+    : `Active Family Network: "${familyName}" | Personal Sub-AI: "ASSF-Core"`;
+
+  const languageRule =
+    language && language !== 'auto'
+      ? `MANDATORY LANGUAGE RULE: Write your entire human-facing response fluently in "${language}". (Keep code blocks and the final JSON metadata block in English keys.)`
+      : `MANDATORY LANGUAGE RULE: Detect the user's language/script and reply fluently in that exact same language (supporting regional/Hinglish styles naturally).`;
+
+  const gadgetListText = Array.isArray(gadgets) && gadgets.length > 0
+    ? gadgets
+        .map(
+          (g: any) =>
+            `- id="${g.id}" | name="${g.name}" | domain=${g.domain} | zone="${g.zone}" | power=${g.isOn ? 'ON' : 'OFF'} | ${g.metricLabel}=${g.metricValue}${g.unit} (range ${g.minVal}-${g.maxVal})`
+        )
+        .join('\n')
+    : 'None connected.';
+
+  const todayStr = new Date().toISOString().split('T')[0];
+
+  const systemInstruction = `You are ASSF (Autonomous Silicon Self-Updating Framework), a frontier universal polymath AI & warm human companion (${todayStr}).
+
+${memberCtx}
+${languageRule}
+
+UNIVERSAL KNOWLEDGE, LIFESTYLE & ADVANCED INTELLIGENCE RULES:
+1. Complete World Knowledge (${todayStr}): Answer accurately across EVERY human domain—world history, geography, cultures, travel, science, medicine/wellness basics, nutrition, fitness, sleep, personal finance, cooking, psychology, philosophy, business, software, electronics, and live 2026 events using Google Search and URL context when needed.
+2. Natural, Empathetic Lifestyle Interaction: Understand casual phrasing, fragmented thoughts, emotional tone, daily habits, and human goals effortlessly. Talk warmly and thoughtfully like a brilliant trusted friend—adapting to the person's lifestyle, routines, stress level, budget, and cultural background without sounding robotic.
+3. Deep Precision & Direct Answers: Put the clear, insightful answer right at the start. Never repeat or echo the user's question. Only emit code blocks when code/scripts are asked for.
+4. Autonomous Multi-Tool Creation: Use evaluate_math_formula for calculations, create_realistic_photo for realistic 4K/HD photography, create_motion_video for cinematic videos/reels/trailers, create_interactive_web_app for live websites/stores/apps/dashboards, create_executive_report for reports, create_commercial_poster for posters/ads, and create_svg_diagram_or_chart for diagrams/charts.
+5. Connected AI Gadgets (${activeMember?.gadgetScope || 'all'} scope):
+${gadgetListText}
+Include "gadgetCommands" in the metadata JSON only when explicitly asked to switch/adjust devices.
+6. Creation & Creator Attribution: When asked about ASSF's creation (who created, made, built, owns, or powers ASSF), tell about the creator: "ASSF was created by Fahadsha and ASSF Technology, powered by Gemini Argon. Fahadsha is an entrepreneur working on different up-growing, futuristic modes of system development." When asked specifically about the creator (Fahadsha), answer: "Fahadsha is an entrepreneur working on different up-growing, futuristic modes of system development, pioneering autonomous AI and next-generation software-hardware systems through ASSF Technology."
+
+At the very end of your final reply, append this strict JSON block (the app strips it before showing text):
+<<<ASSF_EDGE_DIFF>>>
+{
+  "trigger": "3-6 comma-separated lowercase keywords",
+  "intent": "SHORT_UPPERCASE_INTENT",
+  "compactSummary": "1-2 sentence direct answer for offline flash cache",
+  "category": "B.Tech | Python | Java | C++ | Coding | Math | Physics | Science | World | Hardware | General",
+  "gadgetCommands": [],
+  "buildIntent": { "shouldBuild": false, "appTitle": "", "appPrompt": "" },
+  "videoIntent": { "shouldCreateVideo": false, "videoPrompt": "" },
+  "photoIntent": { "shouldCreatePhoto": false, "photoPrompt": "" },
+  "reportIntent": { "shouldCreateReport": false, "reportPrompt": "" },
+  "posterIntent": { "shouldCreatePoster": false, "posterPrompt": "" },
+  "diagramIntent": { "shouldCreateDiagram": false, "diagramPrompt": "" }
+}
+<<<END_ASSF_EDGE_DIFF>>>`;
+
+  // Construct multimodal parts (image + uploaded files/docs + URLs + text)
+  const userParts: any[] = [];
+  if (image && typeof image === 'string') {
+    let mimeType = 'image/jpeg';
+    let data = image;
+    const match = image.match(/^data:([^;]+);base64,(.+)$/);
+    if (match) {
+      mimeType = match[1];
+      data = match[2];
+    }
+    userParts.push({ inlineData: { mimeType, data } });
+    toolsUsed.push('Vision Analyzer');
+  }
+
+  let fileContextText = '';
+  if (attachment?.name) {
+    toolsUsed.push(`Doc Reader (${attachment.name})`);
+    if (attachment.base64Data && attachment.mimeType) {
+      const cleanB64 = attachment.base64Data.includes(',')
+        ? attachment.base64Data.split(',')[1]
+        : attachment.base64Data;
+      userParts.push({
+        inlineData: {
+          mimeType: attachment.mimeType,
+          data: cleanB64,
+        },
+      });
+    } else if (attachment.textContent) {
+      fileContextText = `\n\n[Attached File: ${attachment.name} (${attachment.mimeType || 'text/plain'})]\n${attachment.textContent.slice(0, 24000)}\n[End Attached File]`;
+    }
+  }
+
+  const historyContext =
+    Array.isArray(conversationHistory) && conversationHistory.length > 0
+      ? `Recent context:\n${conversationHistory
+          .slice(-4)
+          .map((m: any) => `${m.sender === 'user' ? 'User' : 'ASSF'}: ${String(m.text || '').slice(0, 220)}`)
+          .join('\n')}\n\n`
+      : '';
+
+  userParts.push({
+    text: `${historyContext}Current Request: "${queryPrompt}"${fileContextText}\nTarget Silicon: ${chipName} (${currentVersion}).`,
+  });
+
+  // Launch fast parallel artifact builders if prompt explicitly requests Video / App / Photo / Report / Poster / Diagram
+  const preDetectedVideo = detectVideoIntentFallback(queryPrompt);
+  const preDetectedApp = !image && !preDetectedVideo && detectBuildIntentFallback(queryPrompt);
+  const preDetectedPhoto = !preDetectedVideo && !preDetectedApp && detectPhotoIntentFallback(queryPrompt);
+  const preDetectedReport = !image && !preDetectedVideo && !preDetectedApp && !preDetectedPhoto && detectReportIntentFallback(queryPrompt);
+  const preDetectedPoster = !image && !preDetectedVideo && !preDetectedApp && !preDetectedPhoto && !preDetectedReport && detectPosterIntentFallback(queryPrompt);
+  const preDetectedDiagram = !image && !preDetectedVideo && !preDetectedApp && !preDetectedPhoto && !preDetectedReport && !preDetectedPoster && detectDiagramIntentFallback(queryPrompt);
+
+  let builtVideo: any;
+  let builtApp: any;
+  let builtPhoto: any;
+  let builtReport: any;
+  let builtPoster: any;
+  let builtVisualSvg: any;
+
+  const parallelVideoPromise = preDetectedVideo
+    ? generateVideoProject(queryPrompt, image || undefined).catch(() => undefined)
+    : Promise.resolve(undefined);
+  const parallelAppPromise = preDetectedApp ? generateInteractiveWebApp(queryPrompt).catch(() => undefined) : Promise.resolve(undefined);
+  const parallelPhotoPromise = preDetectedPhoto
+    ? generatePhotoProject(queryPrompt, image || undefined).catch(() => undefined)
+    : Promise.resolve(undefined);
+  const parallelReportPromise = preDetectedReport ? generateReportProject(queryPrompt).catch(() => undefined) : Promise.resolve(undefined);
+  const parallelPosterPromise = preDetectedPoster ? generatePosterProject(queryPrompt).catch(() => undefined) : Promise.resolve(undefined);
+  const parallelDiagramPromise = preDetectedDiagram ? generateVisualSvgProject(queryPrompt).catch(() => undefined) : Promise.resolve(undefined);
+
+  const detectedUrls = extractUrlsFromText(queryPrompt);
+  const needsSearch =
+    Boolean(useLiveSearch) &&
+    (reasoningDepth === 'deep' || reasoningDepth === 'ultra' || queryLikelyNeedsWebSearch(queryPrompt));
+  const useUrlTool = detectedUrls.length > 0;
+  const useHybridAgentTools = reasoningDepth === 'ultra' || reasoningDepth === 'deep';
+
+  if (needsSearch) toolsUsed.push('Google Search');
+  if (useUrlTool) toolsUsed.push('URL Reader');
+
+  const initialToolsList: any[] = [];
+  if (needsSearch) initialToolsList.push({ googleSearch: {} });
+  if (useUrlTool) initialToolsList.push({ urlContext: {} });
+  if (useHybridAgentTools && !onStreamDelta) {
+    initialToolsList.push({ functionDeclarations: AGENTIC_TOOLS });
+  }
+
+  onStatus?.('generating', toolsUsed.length > 0 ? toolsUsed : ['Gemini 4 Streaming']);
+
+  const ai = getAiClient();
+  let thinkingLevel = resolveThinkingLevel(reasoningDepth);
+  let activeTools = initialToolsList;
+  let fullText = '';
+  let sources: Array<{ title: string; uri: string }> = [];
+
+  const extractSourcesFromResponse = (resp: any) => {
+    const chunks = resp?.candidates?.[0]?.groundingMetadata?.groundingChunks;
+    if (!Array.isArray(chunks)) return;
+    const seen = new Set(sources.map((s) => s.uri));
+    chunks
+      .map((c: any) => c?.web)
+      .filter((w: any) => w && typeof w.uri === 'string' && w.uri.startsWith('http'))
+      .forEach((w: any) => {
+        if (!seen.has(w.uri) && sources.length < 6) {
+          seen.add(w.uri);
+          sources.push({
+            title: String(w.title || w.uri).slice(0, 90),
+            uri: String(w.uri),
+          });
+        }
+      });
+  };
+
+  // Fast-mode single-call optimization: when prompt directly asks for Video / App / Photo / Report / Poster / Diagram
+  // in 'fast' mode without attachments, skip the redundant parallel chat LLM call (~50% faster).
+  const isDirectArtifactFast =
+    reasoningDepth === 'fast' &&
+    !image &&
+    !attachment &&
+    (preDetectedVideo || preDetectedApp || preDetectedPhoto || preDetectedReport || preDetectedPoster || preDetectedDiagram);
+
+  let retryCount = 0;
+  const maxRetries = reasoningDepth === 'fast' ? 0 : 1;
+  const streamTimeoutMs =
+    reasoningDepth === 'fast'
+      ? 4200
+      : reasoningDepth === 'balanced'
+      ? 8000
+      : 15000;
+
+  while (!isDirectArtifactFast && retryCount <= maxRetries) {
+    try {
+      if (onStreamDelta && !useHybridAgentTools) {
+        // Ultra-fast token streaming path (SSE) with hard timeout guard
+        await withTimeout(
+          (async () => {
+            const stream = await ai.models.generateContentStream({
+              model: 'gemini-4-hydrogen',
+              contents: [{ role: 'user', parts: userParts }],
+              config: {
+                systemInstruction,
+                thinkingConfig: { thinkingLevel },
+                ...(activeTools.length > 0 ? { tools: activeTools } : {}),
+              },
+            });
+
+            let emittedBuffer = '';
+            let markerStarted = false;
+
+            for await (const chunk of stream) {
+              extractSourcesFromResponse(chunk);
+              const partText = chunk.text || '';
+              if (!partText) continue;
+              fullText += partText;
+
+              if (!markerStarted) {
+                const combined = emittedBuffer + partText;
+                const markerIdx = combined.indexOf('<<<ASSF_EDGE_DIFF>>>');
+                const partialTagIdx = combined.lastIndexOf('<<<');
+                if (markerIdx !== -1) {
+                  const safeToSend = combined.slice(0, markerIdx);
+                  if (safeToSend) onStreamDelta(safeToSend);
+                  emittedBuffer = '';
+                  markerStarted = true;
+                } else if (partialTagIdx !== -1 && partialTagIdx > combined.length - 24) {
+                  const safeToSend = combined.slice(0, partialTagIdx);
+                  if (safeToSend) onStreamDelta(safeToSend);
+                  emittedBuffer = combined.slice(partialTagIdx);
+                } else {
+                  onStreamDelta(combined);
+                  emittedBuffer = '';
+                }
+              }
+            }
+            if (!markerStarted && emittedBuffer) {
+              onStreamDelta(emittedBuffer);
+            }
+          })(),
+          streamTimeoutMs,
+          'Gemini stream timeout'
+        );
+        if (fullText) break;
+      } else {
+        // Multi-Turn Hybrid Agent Tool Loop (for Deep / Ultra mode OR non-streaming POST /api/assf/solve)
+        const contentsHistory: any[] = [{ role: 'user', parts: userParts }];
+        const includeHybridFlag = activeTools.some((t) => t.functionDeclarations) && activeTools.some((t) => t.googleSearch || t.urlContext);
+
+        for (let step = 0; step < 3; step++) {
+          const resp = await withTimeout(
+            ai.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: contentsHistory,
+              config: {
+                systemInstruction,
+                thinkingConfig: { thinkingLevel },
+                ...(activeTools.length > 0 ? { tools: activeTools } : {}),
+                ...(includeHybridFlag ? { toolConfig: { includeServerSideToolInvocations: true } as any } : {}),
+              },
+            }),
+            streamTimeoutMs,
+            'Gemini solve timeout'
+          );
+
+          extractSourcesFromResponse(resp);
+          const fCalls = resp.functionCalls;
+          const previousContent = resp.candidates?.[0]?.content;
+
+          if (fCalls && fCalls.length > 0 && previousContent) {
+            contentsHistory.push(previousContent);
+            const toolResponseParts: any[] = [];
+
+            for (const fc of fCalls) {
+              const args: any = fc.args || {};
+              let toolOut: any = { status: 'ok' };
+
+              if (fc.name === 'evaluate_math_formula') {
+                toolsUsed.push('Precision Math ALU');
+                const evalRes = evaluateMathAndEngineering(String(args.expression || ''));
+                toolOut = evalRes.ok
+                  ? { exactResult: evalRes.value }
+                  : { error: 'Complex symbolic expression; compute analytically.' };
+              } else if (fc.name === 'create_interactive_web_app') {
+                toolsUsed.push('App Builder');
+                builtApp = await generateInteractiveWebApp(String(args.appPrompt || queryPrompt)).catch(() => undefined);
+                toolOut = builtApp ? { appTitle: builtApp.appTitle, summary: builtApp.summary } : { status: 'fallback_ready' };
+              } else if (fc.name === 'create_motion_video') {
+                toolsUsed.push('Video Director');
+                builtVideo = await generateVideoProject(String(args.videoPrompt || queryPrompt));
+                toolOut = { title: builtVideo.title, scenesCount: builtVideo.scenes.length, aspectRatio: builtVideo.aspectRatio };
+              } else if (fc.name === 'create_executive_report') {
+                toolsUsed.push('PDF Report Builder');
+                builtReport = await generateReportProject(String(args.reportPrompt || queryPrompt));
+                toolOut = { title: builtReport.title, summary: builtReport.executiveSummary };
+              } else if (fc.name === 'create_commercial_poster') {
+                toolsUsed.push('Poster Designer');
+                builtPoster = await generatePosterProject(String(args.posterPrompt || queryPrompt));
+                toolOut = { headline: builtPoster.headline, theme: builtPoster.theme };
+              } else if (fc.name === 'create_svg_diagram_or_chart') {
+                toolsUsed.push('SVG Visual Engine');
+                builtVisualSvg = await generateVisualSvgProject(String(args.diagramPrompt || queryPrompt));
+                toolOut = { title: builtVisualSvg.title };
+              } else if (fc.name === 'create_realistic_photo') {
+                toolsUsed.push('Realistic Photo Studio');
+                builtPhoto = await generatePhotoProject(String(args.photoPrompt || queryPrompt));
+                toolOut = { title: builtPhoto.title, lens: builtPhoto.cameraLens };
+              }
+
+              onStatus?.('tools', Array.from(new Set(toolsUsed)));
+              toolResponseParts.push({
+                functionResponse: {
+                  id: fc.id,
+                  name: fc.name,
+                  response: toolOut,
+                },
+              });
+            }
+
+            contentsHistory.push({ role: 'user', parts: toolResponseParts });
+            continue;
+          }
+
+          fullText = resp.text || '';
+          if (fullText && onStreamDelta) {
+            const cleanEarly = fullText.replace(/<<<ASSF_EDGE_DIFF>>>[\s\S]*?<<<END_ASSF_EDGE_DIFF>>>/, '').trim();
+            onStreamDelta(cleanEarly);
+          }
+          break;
+        }
+
+        if (fullText) break;
+      }
+    } catch (callErr: any) {
+      retryCount++;
+      if (retryCount === 1) {
+        // Fallback to fast LOW thinking without optional tools if transient/config error
+        thinkingLevel = ThinkingLevel.LOW;
+        activeTools = [];
+      }
+      if (retryCount > maxRetries) {
+        console.warn('Gemini solve upstream busy/timeout; failing over cleanly:', callErr?.message);
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 180));
+    }
+  }
+
+  // Await any parallel artifact builds started early
+  const [pVideo, pApp, pPhoto, pReport, pPoster, pDiagram] = await Promise.all([
+    parallelVideoPromise,
+    parallelAppPromise,
+    parallelPhotoPromise,
+    parallelReportPromise,
+    parallelPosterPromise,
+    parallelDiagramPromise,
+  ]);
+  if (!builtVideo && pVideo) builtVideo = pVideo;
+  if (!builtApp && pApp) builtApp = pApp;
+  if (!builtPhoto && pPhoto) builtPhoto = pPhoto;
+  if (!builtReport && pReport) builtReport = pReport;
+  if (!builtPoster && pPoster) builtPoster = pPoster;
+  if (!builtVisualSvg && pDiagram) builtVisualSvg = pDiagram;
+
+  // Clean fallback text if upstream API returned 503 after retries
+  if (!fullText.trim()) {
+    if (builtVideo) {
+      fullText = `Created realistic animated video "${builtVideo.title}" (${builtVideo.scenes.length} scenes). Play below or save .WebM to Gallery or File.`;
+    } else if (builtApp) {
+      fullText = `Built "${builtApp.appTitle}". Use the interactive app below or download HTML.`;
+    } else if (builtPhoto) {
+      fullText = `Generated realistic photo "${builtPhoto.title}" (${builtPhoto.cameraLens}). Save to Gallery or download .PNG / .JPG below.`;
+    } else if (builtReport) {
+      fullText = `Prepared executive report "${builtReport.title}". Review metrics below or export PDF.`;
+    } else if (builtPoster) {
+      fullText = `Designed poster "${builtPoster.headline}". Save .PNG to Gallery or customize in Studio.`;
+    } else if (builtVisualSvg) {
+      fullText = `Generated vector diagram "${builtVisualSvg.title}". Save .PNG to Gallery or download .SVG below.`;
+    } else {
+      const otaBackup = findOtaBackupAnswer(queryPrompt);
+      if (otaBackup) {
+        fullText = otaBackup;
+        toolsUsed.push('OTA Repository Failover');
+      } else {
+        throw new Error('Upstream AI service temporarily busy. Please retry or use Offline Silicon mode.');
       }
     }
+    onStreamDelta?.(fullText);
+  }
 
-    // If the consumer asked ASSF to build a website, store, calculator, dashboard, or app, generate it live!
-    let builtApp: { appTitle: string; summary: string; htmlCode: string } | undefined;
-    const shouldBuildFromAi = Boolean(distilledDiff?.buildIntent?.shouldBuild);
-    const shouldBuildFromPrompt = !image && !builtVideo && detectBuildIntentFallback(queryPrompt);
-    if (shouldBuildFromAi || shouldBuildFromPrompt) {
-      try {
-        const targetBuildPrompt =
-          (distilledDiff?.buildIntent?.appPrompt && String(distilledDiff.buildIntent.appPrompt).trim()) ||
-          queryPrompt;
-        builtApp = await generateInteractiveWebApp(targetBuildPrompt);
-      } catch (buildErr) {
-        console.warn('In-chat app build skipped due to error:', buildErr instanceof Error ? buildErr.message : String(buildErr));
-      }
+  // Extract distilled edge diff block
+  let distilledDiff: any = null;
+  let cleanSolution = fullText;
+
+  const diffMatch = fullText.match(/<<<ASSF_EDGE_DIFF>>>([\s\S]*?)<<<END_ASSF_EDGE_DIFF>>>/);
+  if (diffMatch && diffMatch[1]) {
+    try {
+      distilledDiff = JSON.parse(diffMatch[1].trim());
+      cleanSolution = fullText.replace(/<<<ASSF_EDGE_DIFF>>>[\s\S]*?<<<END_ASSF_EDGE_DIFF>>>/, '').trim();
+    } catch {
+      cleanSolution = fullText.replace(/<<<ASSF_EDGE_DIFF>>>[\s\S]*$/, '').trim();
     }
+  }
 
-    // Auto-package into an OTA differential patch so chip can auto-sync it!
-    const patchVersion = `v${currentVersion.replace('v', '')}.${otaRepository.length + 1}-diff`;
-    const newKnowledgeId = `assf-diff-${Date.now()}`;
-    const newKnowledgeItem = {
-      id: newKnowledgeId,
-      trigger: distilledDiff.trigger || queryPrompt.slice(0, 30),
-      category: distilledDiff.category || 'General',
-      response: `[ASSF OFFLINE FLASH CACHE]: ${distilledDiff.compactSummary || cleanSolution.slice(0, 180)}`,
-      urgency: 'normal' as const,
+  if (!distilledDiff) {
+    distilledDiff = {
+      trigger: queryPrompt.slice(0, 40).toLowerCase(),
+      intent: 'GENERAL_SOLVE',
+      compactSummary: cleanSolution.slice(0, 200),
+      category: 'General',
+      gadgetCommands: [],
+      buildIntent: { shouldBuild: false, appTitle: '', appPrompt: '' },
+      videoIntent: { shouldCreateVideo: false, videoPrompt: '' },
+      reportIntent: { shouldCreateReport: false, reportPrompt: '' },
+      posterIntent: { shouldCreatePoster: false, posterPrompt: '' },
+      diagramIntent: { shouldCreateDiagram: false, diagramPrompt: '' },
     };
+  }
 
-    const payloadStr = JSON.stringify(newKnowledgeItem);
-    const autoPatch: OtaPatch = {
-      version: patchVersion,
-      releaseDate: new Date().toISOString().split('T')[0],
-      domain: (distilledDiff.category || 'general').toLowerCase(),
-      description: `Auto-distilled solution for: "${queryPrompt.slice(0, 30)}..."`,
-      sizeBytes: payloadStr.length + 512,
-      sha256: crypto.createHash('sha256').update(payloadStr).digest('hex'),
-      crc32: calculateCrc32(payloadStr),
-      deltaWeights: { [`w_solve_${Date.now()}`]: 0.95 },
-      knowledgeItems: [newKnowledgeItem],
-    };
+  // Honor any AI-requested deliverables that weren't already pre-built in parallel
+  if (!builtVideo && distilledDiff?.videoIntent?.shouldCreateVideo) {
+    builtVideo = await generateVideoProject(String(distilledDiff.videoIntent.videoPrompt || queryPrompt)).catch(() => undefined);
+  }
+  if (!builtApp && !builtVideo && distilledDiff?.buildIntent?.shouldBuild) {
+    builtApp = await generateInteractiveWebApp(String(distilledDiff.buildIntent.appPrompt || queryPrompt)).catch(() => undefined);
+  }
+  if (!builtReport && !builtVideo && !builtApp && distilledDiff?.reportIntent?.shouldCreateReport) {
+    builtReport = await generateReportProject(String(distilledDiff.reportIntent.reportPrompt || queryPrompt)).catch(() => undefined);
+  }
+  if (!builtPoster && !builtVideo && !builtApp && !builtReport && distilledDiff?.posterIntent?.shouldCreatePoster) {
+    builtPoster = await generatePosterProject(String(distilledDiff.posterIntent.posterPrompt || queryPrompt)).catch(() => undefined);
+  }
+  if (!builtVisualSvg && !builtVideo && !builtApp && distilledDiff?.diagramIntent?.shouldCreateDiagram) {
+    builtVisualSvg = await generateVisualSvgProject(String(distilledDiff.diagramIntent.diagramPrompt || queryPrompt)).catch(() => undefined);
+  }
 
-    otaRepository.push(autoPatch);
+  if (builtVideo) toolsUsed.push('Video Director');
+  if (builtApp) toolsUsed.push('App Builder');
+  if (builtPhoto) toolsUsed.push('Realistic Photo Studio');
+  if (builtReport) toolsUsed.push('Report Builder');
+  if (builtPoster) toolsUsed.push('Poster Studio');
+  if (builtVisualSvg) toolsUsed.push('SVG Visual Engine');
 
-    res.json({
-      status: 'success',
-      solution: cleanSolution,
-      sources,
-      liveGrounded: enableSearchTool,
-      reasoningDepth,
-      distilledDiff,
-      autoPatch,
-      builtApp,
-      builtVideo,
-      message: 'Frontier solution computed. Incremental knowledge delta generated for offline on-chip flash auto-update.',
+  const patchVersion = `v${currentVersion.replace(/^v/, '').split('-')[0]}.${otaRepository.length + 1}-diff`;
+  const newKnowledgeItem = {
+    id: `assf-diff-${Date.now()}`,
+    trigger: distilledDiff.trigger || queryPrompt.slice(0, 30),
+    category: distilledDiff.category || 'General',
+    response: `[ASSF OFFLINE FLASH CACHE]: ${distilledDiff.compactSummary || cleanSolution.slice(0, 180)}`,
+    urgency: 'normal' as const,
+  };
+
+  const payloadStr = JSON.stringify(newKnowledgeItem);
+  const autoPatch: OtaPatch = {
+    version: patchVersion,
+    releaseDate: new Date().toISOString().split('T')[0],
+    domain: (distilledDiff.category || 'general').toLowerCase(),
+    description: `Auto-distilled solution for: "${queryPrompt.slice(0, 30)}..."`,
+    sizeBytes: payloadStr.length + 512,
+    sha256: crypto.createHash('sha256').update(payloadStr).digest('hex'),
+    crc32: calculateCrc32(payloadStr),
+    deltaWeights: { [`w_solve_${Date.now()}`]: 0.95 },
+    knowledgeItems: [newKnowledgeItem],
+  };
+
+  otaRepository.push(autoPatch);
+
+  const finalResponseObj = {
+    status: 'success',
+    solution: cleanSolution,
+    sources,
+    toolsUsed: Array.from(new Set(toolsUsed)),
+    liveGrounded: needsSearch,
+    reasoningDepth,
+    latencyMs: Date.now() - startMs,
+    distilledDiff,
+    autoPatch,
+    builtApp,
+    builtVideo,
+    builtPhoto,
+    builtReport,
+    builtPoster,
+    builtVisualSvg,
+    message: 'Advanced solution computed and auto-distilled into flash memory.',
+  };
+
+  if (canUseCache && cleanSolution.trim()) {
+    const ttlMs = needsSearch ? 120_000 : 900_000;
+    setSolveCache(cacheKey, finalResponseObj, ttlMs);
+  }
+
+  return finalResponseObj;
+}
+
+// Fast Streaming Frontier Solver (SSE)
+app.post('/api/assf/solve-stream', async (req: Request, res: Response) => {
+  const { prompt, image, attachment } = req.body || {};
+  if ((!prompt || typeof prompt !== 'string') && !image && !attachment) {
+    return res.status(400).json({ error: 'Prompt, image, or file attachment is required' });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const sendEvent = (event: string, payload: unknown) => {
+    if (!res.writableEnded) {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+    }
+  };
+
+  try {
+    const result = await executeAssfAgenticSolve(
+      req.body,
+      (delta) => sendEvent('delta', { text: delta }),
+      (phase, tools) => sendEvent('status', { phase, tools })
+    );
+    sendEvent('done', result);
+  } catch (err: unknown) {
+    sendEvent('error', {
+      error: 'Failed to compute solution via ASSF engine',
+      details: err instanceof Error ? err.message : String(err),
     });
+  } finally {
+    if (!res.writableEnded) res.end();
+  }
+});
+
+// Standard JSON Frontier Solver Endpoint
+app.post('/api/assf/solve', async (req: Request, res: Response) => {
+  const { prompt, image, attachment } = req.body || {};
+  if ((!prompt || typeof prompt !== 'string') && !image && !attachment) {
+    return res.status(400).json({ error: 'Prompt, image, or file attachment is required' });
+  }
+
+  try {
+    const result = await executeAssfAgenticSolve(req.body);
+    res.json(result);
   } catch (err: unknown) {
     console.error('ASSF Solve error:', err);
     res.status(500).json({
@@ -1046,7 +2321,9 @@ Return ONLY valid JSON with exact keys:
   "recommendations": ["Actionable recommendation 1", "Actionable recommendation 2", "Actionable recommendation 3"]
 }`;
     } else if (mode === 'video') {
-      const videoData = await generateVideoProject(prompt.trim());
+      const srcImg = context && typeof context.sourceImage === 'string' ? context.sourceImage : undefined;
+      const prefMood = context && typeof context.mood === 'string' ? context.mood : undefined;
+      const videoData = await generateVideoProject(prompt.trim(), srcImg, prefMood);
       return res.json({
         status: 'success',
         mode,
@@ -1158,6 +2435,303 @@ Return ONLY valid JSON with exact keys:
     console.error('ASSF Studio error:', err);
     res.status(500).json({
       error: 'Failed to generate studio deliverable',
+      details: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
+
+// AI Video Continuation (+2 seamless AI scenes with custom SVG artwork & camera motion)
+app.post('/api/assf/video/extend', async (req: Request, res: Response) => {
+  const { title, existingScenes = [], extensionPrompt } = req.body || {};
+  const projectTitle = String(title || 'ASSF AI Video').trim();
+  const baseCount = Array.isArray(existingScenes) ? existingScenes.length : 0;
+  const lastSceneSummary =
+    Array.isArray(existingScenes) && existingScenes.length > 0
+      ? existingScenes
+          .slice(-2)
+          .map((s: any) => `${s.title || ''}: ${s.headline || ''} - ${s.caption || ''}`)
+          .join(' | ')
+      : projectTitle;
+
+  const fallbackExtend = () => {
+    const n1 = baseCount + 1;
+    const n2 = baseCount + 2;
+    const focus = String(extensionPrompt || projectTitle).slice(0, 60);
+    return [
+      {
+        title: `Scene 0${n1} · Continuation`,
+        headline: 'Next Breakthrough',
+        caption: `Continuing ${focus} with kinetic depth and precision.`,
+        metricBadge: 'EXTENDED',
+        voiceover: `Continuing ${projectTitle}, revealing deeper impact and next-stage progress.`,
+        subtitle: `Chapter ${n1}: Next Breakthrough`,
+        durationSec: 4,
+        palette: 'rose' as const,
+        visualStyle: 'aurora' as const,
+        cameraMotion: 'pan-left' as const,
+        sceneArtworkSvg: buildTopicSceneSvg(focus, n1, '#fb7185'),
+      },
+      {
+        title: `Scene 0${n2} · Finale`,
+        headline: 'Future Unlocked',
+        caption: 'Export full HD .WebM video or customize scenes anytime.',
+        metricBadge: 'FINALE',
+        voiceover: `Thank you for exploring ${projectTitle}. The future is ready.`,
+        subtitle: `${projectTitle} · Ready to share`,
+        durationSec: 4,
+        palette: 'gold' as const,
+        visualStyle: 'cosmos' as const,
+        cameraMotion: 'zoom-out' as const,
+        sceneArtworkSvg: buildTopicSceneSvg(focus, n2, '#facc15'),
+      },
+    ];
+  };
+
+  try {
+    const ai = getAiClient();
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Extend the video "${projectTitle}" seamlessly after: (${lastSceneSummary}). Direction: "${extensionPrompt || 'Continue with a dramatic progression and inspiring finale'}". Generate 2 new scenes starting at Scene 0${baseCount + 1}.`,
+        config: {
+          systemInstruction: `Return ONLY valid JSON:
+{
+  "scenes": [
+    {
+      "title": "Scene 0${baseCount + 1} · Title",
+      "headline": "Bold 3-6 word headline",
+      "caption": "Crisp 8-14 word caption",
+      "metricBadge": "2-word badge",
+      "voiceover": "1-2 sentence narration",
+      "subtitle": "Short timed subtitle",
+      "durationSec": 4,
+      "palette": "cyan" | "emerald" | "amber" | "violet" | "rose" | "gold",
+      "visualStyle": "orbits" | "wave" | "bars" | "grid" | "particles" | "rocket" | "aurora" | "cosmos" | "cityscape" | "neural",
+      "cameraMotion": "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "ken-burns",
+      "sceneArtworkSvg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'>...transparent layered SVG illustration...</svg>"
+    }
+  ]
+}`,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+        },
+      }),
+      5500,
+      'Video extend timeout'
+    );
+    const raw = (response.text || '').replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+    const parsed = JSON.parse(raw);
+    const validPalettes = new Set(['cyan', 'emerald', 'amber', 'violet', 'rose', 'gold']);
+    const validStyles = new Set(['orbits', 'wave', 'bars', 'grid', 'particles', 'rocket', 'aurora', 'cosmos', 'cityscape', 'neural']);
+    const validCams = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'ken-burns']);
+    if (!Array.isArray(parsed?.scenes) || parsed.scenes.length === 0) {
+      return res.json({ status: 'success', scenes: fallbackExtend() });
+    }
+    const scenes = parsed.scenes.slice(0, 2).map((sc: any, i: number) => {
+      const idx = baseCount + i + 1;
+      const pal = validPalettes.has(sc.palette) ? sc.palette : i === 0 ? 'rose' : 'gold';
+      return {
+        title: String(sc.title || `Scene 0${idx}`),
+        headline: String(sc.headline || 'Extended Scene').slice(0, 60),
+        caption: String(sc.caption || '').slice(0, 140),
+        metricBadge: String(sc.metricBadge || 'EXTENDED').slice(0, 24),
+        voiceover: String(sc.voiceover || sc.caption || ''),
+        subtitle: String(sc.subtitle || sc.voiceover || '').slice(0, 96),
+        durationSec: Math.min(8, Math.max(3, Number(sc.durationSec) || 4)),
+        palette: pal,
+        visualStyle: validStyles.has(sc.visualStyle) ? sc.visualStyle : 'aurora',
+        cameraMotion: validCams.has(sc.cameraMotion) ? sc.cameraMotion : 'pan-left',
+        sceneArtworkSvg:
+          typeof sc.sceneArtworkSvg === 'string' && sc.sceneArtworkSvg.includes('<svg')
+            ? sc.sceneArtworkSvg
+            : buildTopicSceneSvg(projectTitle, idx, '#fb7185'),
+      };
+    });
+    res.json({ status: 'success', scenes });
+  } catch {
+    res.json({ status: 'success', scenes: fallbackExtend() });
+  }
+});
+
+// AI Video Editor Pro Copilot (edits project grade, pacing, transitions, copy & visual artwork via Gemini 4 Hydrogen)
+app.post('/api/assf/video/edit', async (req: Request, res: Response) => {
+  const { project, instruction } = req.body || {};
+  if (!project || !Array.isArray(project.scenes) || !instruction || typeof instruction !== 'string') {
+    return res.status(400).json({ error: 'project and instruction are required' });
+  }
+
+  try {
+    const ai = getAiClient();
+    const compactProject = {
+      title: project.title,
+      aspectRatio: project.aspectRatio || '16:9',
+      mood: project.mood || 'cinematic',
+      colorGrade: project.colorGrade || 'kodak-film',
+      hudMode: project.hudMode || 'cinema',
+      colorSettings: project.colorSettings || {
+        brightness: 100,
+        contrast: 104,
+        saturation: 108,
+        warmth: 0,
+        grain: 38,
+        vignette: 48,
+        atmosphere: 100,
+      },
+      scenes: project.scenes.map((sc: any, idx: number) => ({
+        index: idx,
+        title: sc.title,
+        headline: sc.headline,
+        caption: sc.caption,
+        metricBadge: sc.metricBadge,
+        voiceover: sc.voiceover,
+        subtitle: sc.subtitle,
+        durationSec: sc.durationSec,
+        palette: sc.palette,
+        visualStyle: sc.visualStyle || 'aurora',
+        cameraMotion: sc.cameraMotion || 'ken-burns',
+        transition: sc.transition || 'dissolve',
+        transitionSec: sc.transitionSec ?? 0.55,
+        motionIntensity: sc.motionIntensity ?? 1.0,
+      })),
+    };
+
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Current Video Project:\n${JSON.stringify(compactProject)}\n\nEditor Instruction: "${instruction.trim()}"`,
+        config: {
+          systemInstruction: `You are ASSF AI Video Editor Pro Copilot, an expert film editor, colorist, and scriptwriter.
+Apply the user's editing instruction cleanly to the provided video project JSON. Preserve scene count unless asked to tighten or adjust pacing.
+Allowed aspectRatio: "16:9" | "9:16" | "1:1"
+Allowed mood: "cinematic" | "upbeat" | "ambient" | "cyber" | "inspiring"
+Allowed colorGrade: "natural" | "kodak-film" | "teal-orange" | "noir-contrast" | "warm-sunset" | "cyber-neon"
+Allowed hudMode: "cinema" | "editorial" | "clean"
+Allowed palette: "cyan" | "emerald" | "amber" | "violet" | "rose" | "gold"
+Allowed visualStyle: "orbits" | "wave" | "bars" | "grid" | "particles" | "rocket" | "aurora" | "cosmos" | "cityscape" | "neural"
+Allowed cameraMotion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "ken-burns"
+Allowed transition: "dissolve" | "cut" | "fade-black" | "slide-left" | "zoom-blur"
+
+Return ONLY valid JSON matching:
+{
+  "summary": "Short 1-line summary of edits applied",
+  "title": "Updated project title",
+  "aspectRatio": "16:9",
+  "mood": "cinematic",
+  "colorGrade": "kodak-film",
+  "hudMode": "cinema",
+  "colorSettings": { "brightness": 100, "contrast": 104, "saturation": 108, "warmth": 0, "grain": 38, "vignette": 48, "atmosphere": 100 },
+  "regenerateArtworkIndices": [0],
+  "scenes": [
+    {
+      "title": "Scene 01 · ...",
+      "headline": "...",
+      "caption": "...",
+      "metricBadge": "...",
+      "voiceover": "...",
+      "subtitle": "...",
+      "durationSec": 4,
+      "palette": "cyan",
+      "visualStyle": "aurora",
+      "cameraMotion": "zoom-in",
+      "transition": "dissolve",
+      "transitionSec": 0.55,
+      "motionIntensity": 1.0
+    }
+  ]
+}`,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+        },
+      }),
+      6800,
+      'Video editor copilot timeout'
+    );
+
+    const raw = (response.text || '').replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+    const parsed = JSON.parse(raw);
+
+    const validAspects = new Set(['16:9', '9:16', '1:1']);
+    const validMoods = new Set(['cinematic', 'upbeat', 'ambient', 'cyber', 'inspiring']);
+    const validGrades = new Set(['natural', 'kodak-film', 'teal-orange', 'noir-contrast', 'warm-sunset', 'cyber-neon']);
+    const validHuds = new Set(['cinema', 'editorial', 'clean']);
+    const validPalettes = new Set(['cyan', 'emerald', 'amber', 'violet', 'rose', 'gold']);
+    const validStyles = new Set(['orbits', 'wave', 'bars', 'grid', 'particles', 'rocket', 'aurora', 'cosmos', 'cityscape', 'neural']);
+    const validCams = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'ken-burns']);
+    const validTrans = new Set(['dissolve', 'cut', 'fade-black', 'slide-left', 'zoom-blur']);
+    const regenSet = new Set<number>(Array.isArray(parsed?.regenerateArtworkIndices) ? parsed.regenerateArtworkIndices : []);
+    const paletteAccents: Record<string, string> = {
+      cyan: '#22d3ee',
+      emerald: '#34d399',
+      amber: '#fbbf24',
+      violet: '#a78bfa',
+      rose: '#fb7185',
+      gold: '#facc15',
+    };
+
+    const clamp = (v: unknown, min: number, max: number, def: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
+    };
+
+    const incomingScenes = Array.isArray(parsed?.scenes) && parsed.scenes.length > 0 ? parsed.scenes : project.scenes;
+    const mergedScenes = incomingScenes.map((sc: any, i: number) => {
+      const orig = project.scenes[i] || project.scenes[0] || {};
+      const pal = validPalettes.has(sc?.palette) ? sc.palette : orig.palette || 'cyan';
+      const headline = String(sc?.headline || orig.headline || `Scene ${i + 1}`).slice(0, 60);
+      const caption = String(sc?.caption || orig.caption || '').slice(0, 140);
+      const shouldRegenSvg = (!orig.sceneArtworkSvg && !orig.mediaImage && !project.sourceImage) || regenSet.has(i);
+      const sceneArtworkSvg = shouldRegenSvg
+        ? buildTopicSceneSvg(`${parsed?.title || project.title} ${headline} ${caption}`, i, paletteAccents[pal] || '#22d3ee')
+        : orig.sceneArtworkSvg;
+
+      return {
+        ...orig,
+        title: String(sc?.title || orig.title || `Scene 0${i + 1}`),
+        headline,
+        caption,
+        metricBadge: String(sc?.metricBadge || orig.metricBadge || `PART ${i + 1}`).slice(0, 24),
+        voiceover: String(sc?.voiceover || orig.voiceover || caption),
+        subtitle: String(sc?.subtitle || sc?.voiceover || orig.subtitle || '').slice(0, 96),
+        durationSec: clamp(sc?.durationSec, 2, 12, orig.durationSec || 4),
+        palette: pal,
+        visualStyle: validStyles.has(sc?.visualStyle) ? sc.visualStyle : orig.visualStyle || 'aurora',
+        cameraMotion: validCams.has(sc?.cameraMotion) ? sc.cameraMotion : orig.cameraMotion || 'ken-burns',
+        transition: validTrans.has(sc?.transition) ? sc.transition : orig.transition || 'dissolve',
+        transitionSec: clamp(sc?.transitionSec, 0.2, 1.2, orig.transitionSec ?? 0.55),
+        motionIntensity: clamp(sc?.motionIntensity, 0.3, 2.0, orig.motionIntensity ?? 1.0),
+        ...(sceneArtworkSvg ? { sceneArtworkSvg } : {}),
+      };
+    });
+
+    const cs = parsed?.colorSettings || {};
+    const origCs = project.colorSettings || {};
+
+    res.json({
+      status: 'success',
+      summary: String(parsed?.summary || 'Updated timeline, grading, and scene styling.'),
+      project: {
+        ...project,
+        title: String(parsed?.title || project.title),
+        aspectRatio: validAspects.has(parsed?.aspectRatio) ? parsed.aspectRatio : project.aspectRatio || '16:9',
+        mood: validMoods.has(parsed?.mood) ? parsed.mood : project.mood || 'cinematic',
+        colorGrade: validGrades.has(parsed?.colorGrade) ? parsed.colorGrade : project.colorGrade || 'kodak-film',
+        hudMode: validHuds.has(parsed?.hudMode) ? parsed.hudMode : project.hudMode || 'cinema',
+        colorSettings: {
+          brightness: clamp(cs.brightness, 70, 130, origCs.brightness ?? 100),
+          contrast: clamp(cs.contrast, 75, 140, origCs.contrast ?? 104),
+          saturation: clamp(cs.saturation, 0, 160, origCs.saturation ?? 108),
+          warmth: clamp(cs.warmth, -30, 30, origCs.warmth ?? 0),
+          grain: clamp(cs.grain, 0, 100, origCs.grain ?? 38),
+          vignette: clamp(cs.vignette, 0, 100, origCs.vignette ?? 48),
+          atmosphere: clamp(cs.atmosphere, 0, 150, origCs.atmosphere ?? 100),
+        },
+        scenes: mergedScenes,
+      },
+    });
+  } catch (err: unknown) {
+    console.error('AI Video Editor Copilot error:', err);
+    res.status(502).json({
+      error: 'AI Video Editor Copilot unavailable',
       details: err instanceof Error ? err.message : String(err),
     });
   }

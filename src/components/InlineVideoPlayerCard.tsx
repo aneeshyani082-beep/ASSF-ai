@@ -1,9 +1,18 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { BuiltVideoProject } from '../types/edge';
+import { BuiltVideoProject, VideoAspectRatio, VideoColorGrade, VideoHudMode, VideoMood } from '../types/edge';
 import {
+  buildExtendedOfflineScenes,
+  detectColorGradeFromMood,
+  preloadVideoProjectAssets,
   renderProjectToWebmBlob,
   renderVideoSceneFrame,
+  startLiveMoodSoundtrack,
 } from '../services/videoStudioEngine';
+import {
+  canvasToBlob,
+  saveMediaToGalleryOrFile,
+  triggerBlobDownload,
+} from '../services/mediaDownload';
 import { sound } from '../services/soundEffects';
 import {
   Film,
@@ -14,6 +23,12 @@ import {
   Download,
   Video,
   SlidersHorizontal,
+  Captions,
+  PlusCircle,
+  Music,
+  RefreshCw,
+  Camera,
+  Smartphone,
 } from 'lucide-react';
 
 interface InlineVideoPlayerCardProps {
@@ -21,33 +36,92 @@ interface InlineVideoPlayerCardProps {
   onOpenInVideoStudio?: (project: BuiltVideoProject) => void;
 }
 
+const MOOD_OPTIONS: Array<{ value: VideoMood; label: string }> = [
+  { value: 'cinematic', label: 'Cinematic' },
+  { value: 'cyber', label: 'Cyber' },
+  { value: 'upbeat', label: 'Upbeat' },
+  { value: 'ambient', label: 'Ambient' },
+  { value: 'inspiring', label: 'Inspiring' },
+];
+
+const GRADE_OPTIONS: Array<{ value: VideoColorGrade; label: string }> = [
+  { value: 'kodak-film', label: 'Kodak Film' },
+  { value: 'natural', label: 'Natural' },
+  { value: 'teal-orange', label: 'Teal & Orange' },
+  { value: 'noir-contrast', label: 'Noir Cinema' },
+];
+
 export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
   project,
   onOpenInVideoStudio,
 }) => {
-  const [aspect, setAspect] = useState<'16:9' | '9:16'>(project.aspectRatio || '16:9');
+  const [currentProject, setCurrentProject] = useState<BuiltVideoProject>(project);
+  const [aspect, setAspect] = useState<VideoAspectRatio>(project.aspectRatio || '16:9');
+  const [mood, setMood] = useState<VideoMood>(project.mood || 'cinematic');
+  const [colorGrade, setColorGrade] = useState<VideoColorGrade>(
+    project.colorGrade || detectColorGradeFromMood(project.mood || 'cinematic')
+  );
+  const [hudMode, setHudMode] = useState<VideoHudMode>(project.hudMode || 'cinema');
+  const [resolution, setResolution] = useState<'720p' | '1080p'>('720p');
+  const [showSubtitles, setShowSubtitles] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
   const [voiceOverOn, setVoiceOverOn] = useState(true);
   const [activeSceneIdx, setActiveSceneIdx] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
+  const [isExtending, setIsExtending] = useState(false);
   const [exportPct, setExportPct] = useState(0);
   const [webmUrl, setWebmUrl] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const elapsedRef = useRef(0);
   const lastSpokenSceneRef = useRef(-1);
+  const stopAudioRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    setCurrentProject(project);
+    setAspect(project.aspectRatio || '16:9');
+    setMood(project.mood || 'cinematic');
+    setColorGrade(project.colorGrade || detectColorGradeFromMood(project.mood || 'cinematic'));
+    setHudMode(project.hudMode || 'cinema');
+    setWebmUrl(null);
+    elapsedRef.current = 0;
+    preloadVideoProjectAssets(project).then(() => {
+      // Trigger clean repaint after SVG/photo assets rasterize
+      setActiveSceneIdx((x) => x);
+    });
+  }, [project]);
+
+  const effectiveProject = useMemo(
+    () => ({ ...currentProject, aspectRatio: aspect, mood, colorGrade, hudMode }),
+    [currentProject, aspect, mood, colorGrade, hudMode]
+  );
 
   const totalSec = useMemo(
-    () => project.scenes.reduce((s, sc) => s + Math.max(2, sc.durationSec || 4), 0),
-    [project.scenes]
+    () => effectiveProject.scenes.reduce((s, sc) => s + Math.max(2, sc.durationSec || 4), 0),
+    [effectiveProject.scenes]
   );
+
+  const stopPlaybackAudio = useCallback(() => {
+    stopAudioRef.current?.();
+    stopAudioRef.current = null;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopPlaybackAudio();
+    };
+  }, [stopPlaybackAudio]);
 
   const drawAt = useCallback(
     (elapsedSec: number) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const w = aspect === '16:9' ? 960 : 540;
-      const h = aspect === '16:9' ? 540 : 960;
+      const w = aspect === '16:9' ? 960 : aspect === '1:1' ? 720 : 540;
+      const h = aspect === '16:9' ? 540 : aspect === '1:1' ? 720 : 960;
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
@@ -55,14 +129,24 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const sceneIdx = renderVideoSceneFrame(ctx, w, h, project, elapsedSec, aspect);
+      const sceneIdx = renderVideoSceneFrame(
+        ctx,
+        w,
+        h,
+        effectiveProject,
+        elapsedSec,
+        aspect,
+        showSubtitles,
+        hudMode,
+        colorGrade
+      );
       if (sceneIdx !== activeSceneIdx) {
         setActiveSceneIdx(sceneIdx);
       }
 
       if (isPlaying && voiceOverOn && lastSpokenSceneRef.current !== sceneIdx) {
         lastSpokenSceneRef.current = sceneIdx;
-        const sc = project.scenes[sceneIdx];
+        const sc = effectiveProject.scenes[sceneIdx];
         if (sc?.voiceover && typeof window !== 'undefined' && 'speechSynthesis' in window) {
           window.speechSynthesis.cancel();
           const u = new SpeechSynthesisUtterance(sc.voiceover);
@@ -71,7 +155,7 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
         }
       }
     },
-    [aspect, project, activeSceneIdx, isPlaying, voiceOverOn]
+    [aspect, effectiveProject, activeSceneIdx, isPlaying, voiceOverOn, showSubtitles, hudMode, colorGrade]
   );
 
   useEffect(() => {
@@ -81,7 +165,14 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
   }, [isPlaying, drawAt]);
 
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying) {
+      stopPlaybackAudio();
+      return;
+    }
+    if (voiceOverOn) {
+      stopAudioRef.current = startLiveMoodSoundtrack(mood, Math.max(4, totalSec - elapsedRef.current));
+    }
+
     let rafId = 0;
     let prev = performance.now();
     const tick = (now: number) => {
@@ -92,6 +183,7 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
         elapsedRef.current = 0;
         lastSpokenSceneRef.current = -1;
         setIsPlaying(false);
+        stopPlaybackAudio();
         drawAt(0);
         return;
       }
@@ -99,23 +191,110 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, totalSec, drawAt]);
+    return () => {
+      cancelAnimationFrame(rafId);
+      stopPlaybackAudio();
+    };
+  }, [isPlaying, totalSec, drawAt, mood, voiceOverOn, stopPlaybackAudio]);
 
   const handleExportWebm = async () => {
     if (isExporting) return;
+    setIsPlaying(false);
     setIsExporting(true);
     setExportPct(0);
     setWebmUrl(null);
     sound.playFlashTick();
     try {
-      const url = await renderProjectToWebmBlob(project, aspect, setExportPct);
+      const url = await renderProjectToWebmBlob(effectiveProject, aspect, setExportPct, {
+        resolution,
+        showSubtitles,
+        hudMode,
+        colorGrade,
+      });
       if (url) {
         setWebmUrl(url);
         sound.playOtaSuccess();
       }
     } finally {
       setIsExporting(false);
+    }
+  };
+
+  const slugTitle =
+    currentProject.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'assf-video';
+
+  const handleSaveVideoToGallery = async () => {
+    if (!webmUrl) return;
+    sound.playFlashTick();
+    const res = await fetch(webmUrl);
+    const blob = await res.blob();
+    const filename = `${slugTitle}.webm`;
+    const mode = await saveMediaToGalleryOrFile(blob, filename, currentProject.title, true);
+    setSavedNotice(mode === 'shared-gallery' ? 'Video sent to Gallery / Files' : `Downloaded ${filename}`);
+    sound.playOtaSuccess();
+    setTimeout(() => setSavedNotice(null), 2600);
+  };
+
+  const handleSnapshotPhoto = async (toGallery: boolean) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    sound.playFlashTick();
+    drawAt(elapsedRef.current);
+    const blob = await canvasToBlob(canvas, 'image/png', 0.95);
+    const filename = `${slugTitle}-frame.png`;
+    if (toGallery) {
+      const mode = await saveMediaToGalleryOrFile(blob, filename, `${currentProject.title} Frame`, true);
+      setSavedNotice(mode === 'shared-gallery' ? 'Frame sent to Gallery / Photos' : `Saved ${filename}`);
+    } else {
+      triggerBlobDownload(blob, filename);
+      setSavedNotice(`Saved ${filename}`);
+    }
+    sound.playOtaSuccess();
+    setTimeout(() => setSavedNotice(null), 2600);
+  };
+
+  const handleExtendVideo = async () => {
+    if (isExtending || currentProject.scenes.length >= 10) return;
+    setIsExtending(true);
+    sound.playFlashTick();
+    try {
+      const res = await fetch('/api/assf/video/extend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: currentProject.title,
+          existingScenes: currentProject.scenes,
+        }),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json.scenes) && json.scenes.length > 0) {
+          const nextProj = {
+            ...currentProject,
+            scenes: [...currentProject.scenes, ...json.scenes],
+          };
+          setCurrentProject(nextProj);
+          setWebmUrl(null);
+          await preloadVideoProjectAssets(nextProj);
+          sound.playOtaSuccess();
+          return;
+        }
+      }
+      const fallback = buildExtendedOfflineScenes(currentProject.title, currentProject.scenes.length);
+      const nextProj = { ...currentProject, scenes: [...currentProject.scenes, ...fallback] };
+      setCurrentProject(nextProj);
+      setWebmUrl(null);
+      await preloadVideoProjectAssets(nextProj);
+      sound.playOtaSuccess();
+    } catch {
+      const fallback = buildExtendedOfflineScenes(currentProject.title, currentProject.scenes.length);
+      const nextProj = { ...currentProject, scenes: [...currentProject.scenes, ...fallback] };
+      setCurrentProject(nextProj);
+      setWebmUrl(null);
+      await preloadVideoProjectAssets(nextProj);
+      sound.playOtaSuccess();
+    } finally {
+      setIsExtending(false);
     }
   };
 
@@ -126,10 +305,15 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-xs font-bold text-violet-300">
             <Film className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{project.title}</span>
+            <span className="truncate">{currentProject.title}</span>
+            {currentProject.sourceImage && (
+              <span className="px-1.5 py-0.5 rounded bg-cyan-950 border border-cyan-500/40 text-[9px] font-mono text-cyan-300">
+                IMG→VIDEO
+              </span>
+            )}
           </div>
           <p className="text-[11px] text-slate-400">
-            {project.scenes.length} Scenes · {totalSec}s Motion Video ({aspect})
+            {currentProject.scenes.length} Scenes · {totalSec}s AI Video ({aspect} · {resolution})
           </p>
         </div>
 
@@ -139,9 +323,9 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
             onClick={() => {
               if (isPlaying) {
                 setIsPlaying(false);
-                window.speechSynthesis?.cancel();
               } else {
                 lastSpokenSceneRef.current = -1;
+                setWebmUrl(null);
                 setIsPlaying(true);
               }
             }}
@@ -155,7 +339,7 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
             type="button"
             onClick={() => setVoiceOverOn((v) => !v)}
             className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 text-[11px] flex items-center gap-1"
-            title="Toggle Spoken Voiceover"
+            title="Toggle Voiceover & Soundtrack"
           >
             {voiceOverOn ? (
               <Volume2 className="w-3 h-3 text-emerald-400" />
@@ -167,10 +351,100 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
 
           <button
             type="button"
-            onClick={() => setAspect((a) => (a === '16:9' ? '9:16' : '16:9'))}
+            onClick={() => setShowSubtitles((s) => !s)}
+            className={`px-2 py-1 rounded border text-[11px] flex items-center gap-1 ${
+              showSubtitles
+                ? 'bg-cyan-950/60 border-cyan-500/50 text-cyan-300'
+                : 'bg-slate-900 border-slate-700 text-slate-400'
+            }`}
+            title="Toggle Subtitles"
+          >
+            <Captions className="w-3 h-3" />
+            <span>CC</span>
+          </button>
+
+          <div className="flex items-center gap-1 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[11px] text-slate-300">
+            <Music className="w-3 h-3 text-violet-400" />
+            <select
+              value={mood}
+              onChange={(e) => {
+                setMood(e.target.value as VideoMood);
+                setWebmUrl(null);
+              }}
+              aria-label="Video soundtrack mood"
+              className="bg-transparent text-slate-200 focus:outline-none cursor-pointer"
+            >
+              {MOOD_OPTIONS.map((m) => (
+                <option key={m.value} value={m.value} className="bg-slate-950 text-white">
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setHudMode((h) => (h === 'cinema' ? 'editorial' : 'cinema'));
+              setWebmUrl(null);
+            }}
+            className={`px-2 py-1 rounded border text-[11px] font-semibold ${
+              hudMode === 'cinema'
+                ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+                : 'bg-slate-900 border-slate-700 text-slate-300'
+            }`}
+            title="Switch between clean Cinema framing and Editorial title overlays"
+          >
+            {hudMode === 'cinema' ? 'Cinema HUD' : 'Titles HUD'}
+          </button>
+
+          <select
+            value={colorGrade}
+            onChange={(e) => {
+              setColorGrade(e.target.value as VideoColorGrade);
+              setWebmUrl(null);
+            }}
+            aria-label="Film Color Grade"
+            className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-200 text-[11px] focus:outline-none cursor-pointer"
+          >
+            {GRADE_OPTIONS.map((g) => (
+              <option key={g.value} value={g.value} className="bg-slate-950 text-white">
+                {g.label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAspect((a) => (a === '16:9' ? '9:16' : a === '9:16' ? '1:1' : '16:9'));
+              setWebmUrl(null);
+            }}
             className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 text-[11px]"
           >
             {aspect}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setResolution((r) => (r === '720p' ? '1080p' : '720p'));
+              setWebmUrl(null);
+            }}
+            className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 text-[11px]"
+          >
+            {resolution}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExtendVideo}
+            disabled={isExtending || currentProject.scenes.length >= 10}
+            className="px-2 py-1 rounded bg-violet-950/70 hover:bg-violet-900/80 border border-violet-500/50 text-violet-200 text-[11px] flex items-center gap-1 disabled:opacity-40"
+            title="Generate 2 continuing AI scenes"
+          >
+            {isExtending ? <RefreshCw className="w-3 h-3 animate-spin" /> : <PlusCircle className="w-3 h-3" />}
+            <span>{isExtending ? 'Extending...' : '+2 Scenes'}</span>
           </button>
 
           <button
@@ -180,28 +454,51 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
             className="px-2.5 py-1 rounded bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-slate-950 font-bold text-[11px] flex items-center gap-1"
           >
             <Video className="w-3 h-3" />
-            <span>{isExporting ? `Rendering ${exportPct}%` : 'Export .WebM'}</span>
+            <span>{isExporting ? `Rendering ${exportPct}%` : `Export ${resolution}`}</span>
           </button>
 
           {webmUrl && (
-            <a
-              href={webmUrl}
-              download={`${project.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'assf-video'}.webm`}
-              className="px-2.5 py-1 rounded bg-emerald-950 border border-emerald-500/60 text-emerald-300 font-bold text-[11px] flex items-center gap-1"
+            <>
+              <button
+                type="button"
+                onClick={handleSaveVideoToGallery}
+                className="px-2.5 py-1 rounded bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-[11px] flex items-center gap-1"
+                title="Save video to Gallery / Photos or Files"
+              >
+                <Smartphone className="w-3 h-3" />
+                <span>Save to Gallery</span>
+              </button>
+              <a
+                href={webmUrl}
+                download={`${slugTitle}.webm`}
+                className="px-2.5 py-1 rounded bg-emerald-950 border border-emerald-500/60 text-emerald-300 font-bold text-[11px] flex items-center gap-1"
+              >
+                <Download className="w-3 h-3" />
+                <span>.WebM</span>
+              </a>
+            </>
+          )}
+
+          {!webmUrl && (
+            <button
+              type="button"
+              onClick={() => handleSnapshotPhoto(false)}
+              className="px-2 py-1 rounded bg-slate-900 border border-slate-700 hover:border-cyan-500/50 text-cyan-300 text-[11px] flex items-center gap-1"
+              title="Download current frame as PNG photo"
             >
-              <Download className="w-3 h-3" />
-              <span>Save</span>
-            </a>
+              <Camera className="w-3 h-3" />
+              <span>Photo .PNG</span>
+            </button>
           )}
 
           {onOpenInVideoStudio && (
             <button
               type="button"
-              onClick={() => onOpenInVideoStudio({ ...project, aspectRatio: aspect })}
+              onClick={() => onOpenInVideoStudio(effectiveProject)}
               className="px-2.5 py-1 rounded bg-violet-400 hover:bg-violet-300 text-slate-950 font-bold text-[11px] flex items-center gap-1"
             >
               <SlidersHorizontal className="w-3 h-3" />
-              <span>Edit in Studio</span>
+              <span>Edit in Video Pro</span>
             </button>
           )}
         </div>
@@ -222,15 +519,20 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
             className="max-h-[340px] w-auto rounded-lg border border-slate-800 shadow-lg"
           />
         )}
+        {savedNotice && (
+          <div className="text-[11px] text-emerald-300 bg-emerald-950/70 border border-emerald-500/40 px-2.5 py-1 rounded">
+            {savedNotice}
+          </div>
+        )}
 
         {/* Quick Scene Step Pills */}
         <div className="w-full flex flex-wrap items-center gap-1.5">
-          {project.scenes.map((sc, i) => (
+          {currentProject.scenes.map((sc, i) => (
             <button
               key={i}
               type="button"
               onClick={() => {
-                const startAt = project.scenes
+                const startAt = currentProject.scenes
                   .slice(0, i)
                   .reduce((acc, s) => acc + Math.max(2, s.durationSec || 4), 0);
                 elapsedRef.current = startAt;

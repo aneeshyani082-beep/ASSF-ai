@@ -3,10 +3,28 @@ import { EdgeInferenceEngine } from '../services/edgeInferenceEngine';
 import { parseOfflineGadgetCommands } from '../services/familyAndGadgetDefaults';
 import { buildOfflineAdaptiveApp, isBuildRequestPrompt } from '../services/appBuilderFallback';
 import { buildOfflineVideoProject, isVideoRequestPrompt } from '../services/videoStudioEngine';
+import { buildOfflinePhotoProject, isPhotoRequestPrompt } from '../services/photoStudioEngine';
+import {
+  buildOfflinePosterProject,
+  buildOfflineReportProject,
+  buildOfflineVisualSvg,
+  isDiagramRequestPrompt,
+  isPosterRequestPrompt,
+  isReportRequestPrompt,
+  tryInstantLocalFastPath,
+} from '../services/studioFallback';
 import { InlineVideoPlayerCard } from './InlineVideoPlayerCard';
+import { InlinePhotoCard } from './InlinePhotoCard';
+import {
+  InlinePosterCard,
+  InlineReportCard,
+  InlineSvgVisualCard,
+} from './InlineAdvancedArtifacts';
 import {
   AiGadget,
+  AttachedDocumentPayload,
   BuiltAppPreview,
+  BuiltPhotoProject,
   BuiltVideoProject,
   ChatMessage,
   ChipSpec,
@@ -20,16 +38,15 @@ import {
   Send,
   Terminal,
   Sparkles,
-  ShieldCheck,
   Trash2,
   Zap,
   Code2,
   Globe,
-  Cpu,
   Layers,
   GraduationCap,
   Camera,
   Image as ImageIcon,
+  Paperclip,
   Mic,
   Volume2,
   VolumeX,
@@ -48,6 +65,7 @@ import {
   Download,
   Hammer,
   Film,
+  FileText,
 } from 'lucide-react';
 
 interface OfflineAiConsoleProps {
@@ -68,10 +86,11 @@ interface OfflineAiConsoleProps {
   onInferenceExecuted: (latencyMs: number, sramKb: number, powerMw?: number) => void;
   onOpenInBuilder?: (app: BuiltAppPreview) => void;
   onOpenInVideoStudio?: (video: BuiltVideoProject) => void;
+  onOpenInStudioTask?: (tab: 'report' | 'poster', prompt: string) => void;
   onAiEvolved?: (trigger: string, response: string, category?: string, nextPatchVersion?: string) => void;
 }
 
-type PromptCategory = 'all' | 'video' | 'build' | 'tech' | 'btech' | 'vision' | 'python' | 'java' | 'cpp' | 'world' | 'silicon';
+type PromptCategory = 'all' | 'video' | 'lifestyle' | 'build' | 'tech' | 'btech' | 'vision' | 'python' | 'java' | 'cpp' | 'world' | 'silicon';
 
 interface PromptOption {
   label: string;
@@ -126,28 +145,36 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   onInferenceExecuted,
   onOpenInBuilder,
   onOpenInVideoStudio,
+  onOpenInStudioTask,
   onAiEvolved,
 }) => {
+  const currentVersionRef = useRef(currentVersion);
+  useEffect(() => {
+    currentVersionRef.current = currentVersion;
+  }, [currentVersion]);
+
+  const sessionCacheRef = useRef<Map<string, { cachedAtMs: number; ttlMs: number; message: ChatMessage }>>(new Map());
+
   const [appPreviewViewport, setAppPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [threadsByMember, setThreadsByMember] = useState<Record<string, ChatMessage[]>>(() => ({
     [activeMember.id]: [createMemberWelcome(activeMember, familyName, chip, currentVersion)],
   }));
 
   const messages = threadsByMember[activeMember.id] || [
-    createMemberWelcome(activeMember, familyName, chip, currentVersion),
+    createMemberWelcome(activeMember, familyName, chip, currentVersionRef.current),
   ];
 
   const setMessagesForActiveMember = useCallback(
     (updater: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => {
       setThreadsByMember((prev) => {
         const current = prev[activeMember.id] || [
-          createMemberWelcome(activeMember, familyName, chip, currentVersion),
+          createMemberWelcome(activeMember, familyName, chip, currentVersionRef.current),
         ];
         const next = typeof updater === 'function' ? updater(current) : updater;
         return { ...prev, [activeMember.id]: next };
       });
     },
-    [activeMember, familyName, chip, currentVersion]
+    [activeMember, familyName, chip]
   );
 
   const [selectedLangCode, setSelectedLangCode] = useState<string>(activeMember.languageCode || 'auto');
@@ -162,12 +189,13 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [useFrontierSolver, setUseFrontierSolver] = useState(true);
   const [useLiveSearch, setUseLiveSearch] = useState(true);
-  const [reasoningDepth, setReasoningDepth] = useState<'deep' | 'balanced'>('deep');
+  const [reasoningDepth, setReasoningDepth] = useState<'fast' | 'balanced' | 'deep' | 'ultra'>('fast');
   const [flashSyncToast, setFlashSyncToast] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<PromptCategory>('all');
 
-  // Photo & Camera State
+  // Photo, Document & Camera State
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
+  const [attachedFile, setAttachedFile] = useState<AttachedDocumentPayload | null>(null);
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
   const [cameraFacingMode, setCameraFacingMode] = useState<'environment' | 'user'>('environment');
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -180,14 +208,14 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
 
   const [uartLog, setUartLog] = useState<string[]>([
-    `[UART:115200] BOOT_OK: ASSF Omniscient Core active on ${chip.name}`,
-    `[UART:115200] MULTIMODAL_SUBSYSTEMS: Camera DVP/MIPI CSI, WebAudio I2S, INT8 GEMM`,
-    `[UART:115200] AUDIO_VOICE: SpeechSynthesis & Web Speech API Ready`,
-    `[UART:115200] STATUS: Standby for photo visual inspection, voice audio, B.Tech & polyglot code...`,
+    `[UART:115200] BOOT_OK: ASSF Advanced Agent Core active on ${chip.name}`,
+    `[UART:115200] STREAM_ENGINE: Real-Time SSE Token Stream + Multi-Tool Dispatch Ready`,
+    `[UART:115200] MULTIMODAL: Vision DVP, PDF/Doc/Code Reader, WebAudio I2S, INT8 ALU`,
   ]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const docInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recognitionRef = useRef<any>(null);
@@ -445,6 +473,39 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     e.target.value = '';
   };
 
+  const handleDocumentUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    sound.playFlashTick();
+    const isBinaryDoc = file.type === 'application/pdf' || file.type.startsWith('image/') || file.type.startsWith('audio/');
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const result = event.target?.result as string;
+      if (isBinaryDoc) {
+        setAttachedFile({
+          name: file.name,
+          mimeType: file.type || 'application/pdf',
+          sizeBytes: file.size,
+          base64Data: result,
+        });
+      } else {
+        setAttachedFile({
+          name: file.name,
+          mimeType: file.type || 'text/plain',
+          sizeBytes: file.size,
+          textContent: result,
+        });
+      }
+      sound.playOtaSuccess();
+    };
+    if (isBinaryDoc) {
+      reader.readAsDataURL(file);
+    } else {
+      reader.readAsText(file);
+    }
+    e.target.value = '';
+  };
+
   // Handle queued prompt passed from Gadgets Hub or Python Workbench
   useEffect(() => {
     if (queuedPrompt && queuedPrompt.trim()) {
@@ -461,41 +522,131 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   const handleSend = async (textToSend?: string) => {
     const query = textToSend !== undefined ? textToSend : input;
     const imageToSend = attachedImage;
+    const docToSend = attachedFile;
 
-    if ((!query.trim() && !imageToSend) || isProcessing) return;
+    if ((!query.trim() && !imageToSend && !docToSend) || isProcessing) return;
 
+    const reqStartMs = performance.now();
     sound.playFlashTick();
 
     const userMsg: ChatMessage = {
       id: `usr-${Date.now()}`,
       sender: 'user',
-      text: query || (imageToSend ? 'Analyze this attached photo / camera snapshot' : ''),
+      text:
+        query ||
+        (imageToSend
+          ? 'Analyze this attached photo / camera snapshot'
+          : `Analyze attached file "${docToSend?.name}"`),
       image: imageToSend || undefined,
+      attachedFileName: docToSend?.name,
       timestamp: new Date().toLocaleTimeString(),
     };
 
     setMessagesForActiveMember((prev) => [...prev, userMsg]);
     setInput('');
     setAttachedImage(null);
+    setAttachedFile(null);
+
+    // Ultra-fast client instant path (<2ms) for creator info & pure math when no files/images attached
+    if (!imageToSend && !docToSend && query.trim()) {
+      const instantLocal = tryInstantLocalFastPath(query);
+      if (instantLocal) {
+        const latencyMs = Number(Math.max(0.8, performance.now() - reqStartMs).toFixed(1));
+        const chipMsg: ChatMessage = {
+          id: `chip-${Date.now()}`,
+          sender: 'chip',
+          text: instantLocal.text,
+          toolsUsed: instantLocal.toolsUsed,
+          timestamp: new Date().toLocaleTimeString(),
+          telemetry: {
+            latencyMs,
+            tokensPerSec: 1200,
+            sramUsedKb: 18.4,
+            flashFootprintKb: 1240,
+            confidenceScore: 100,
+            cpuCyclesEst: Math.round(latencyMs * chip.clockMhz * 1000),
+            powerConsumptionMw: chip.idlePowerMw,
+            triggeredAction: 'INSTANT_FAST_PATH',
+            executionMode: '100% OFFLINE ON-CHIP',
+          },
+        };
+        setMessagesForActiveMember((prev) => [...prev, chipMsg]);
+        sound.playChipBuzzer(1820);
+        onInferenceExecuted(latencyMs, 18.4, chip.idlePowerMw);
+        if (autoSpeakEnabled) speakText(instantLocal.text, chipMsg.id);
+        return;
+      }
+    }
+
     setIsProcessing(true);
     onInferenceStart?.(
-      imageToSend ? 'vision' : !isAirGapped && useFrontierSolver ? 'frontier' : 'offline'
+      imageToSend || docToSend ? 'vision' : !isAirGapped && useFrontierSolver ? 'frontier' : 'offline'
     );
 
     setUartLog((prev) => [
       ...prev.slice(-15),
-      `[UART:115200] SUB_AI[${activeMember.subAiName}] RX: "${(query || 'Photo').slice(0, 32)}..." (${activeLanguageLabel})`,
-      `[UART:115200] FORWARD_PASS: INT8 Dot-Product on ${chip.clockMhz}MHz Core 1`,
+      `[UART:115200] SUB_AI[${activeMember.subAiName}] RX: "${(query || docToSend?.name || 'Photo').slice(0, 32)}..." (${reasoningDepth.toUpperCase()})`,
     ]);
 
-    // Connected Frontier Reasoning (Multilingual + Sub-AI + AI Gadgets + Auto-Distill)
-    if (!isAirGapped && (useFrontierSolver || imageToSend)) {
-      try {
-        setUartLog((prev) => [
-          ...prev.slice(-15),
-          `[UART:115200] GATEWAY_LINK: Calling ASSF Universal Solver (${activeLanguageLabel})...`,
-        ]);
+    // Carry topic context cleanly on short visual refinement follow-ups ("make it more realistic the video")
+    const rawTrimmed = query.trim();
+    const isVisualRefinement =
+      rawTrimmed.length > 0 &&
+      rawTrimmed.length < 72 &&
+      /\b(more realistic|realistic|better|upgrade|re-?render|remake|regenerate|enhance)\b/i.test(rawTrimmed) &&
+      /\b(video|photo|image|it|that|this|scene|clip)\b/i.test(rawTrimmed);
 
+    let effectiveQuery = rawTrimmed;
+    if (isVisualRefinement) {
+      const lastMediaMsg = [...messages].reverse().find((m) => m.builtVideo || m.builtPhoto);
+      if (lastMediaMsg?.builtVideo) {
+        effectiveQuery = `Create a photorealistic cinema video of ${lastMediaMsg.builtVideo.title}: ${rawTrimmed}`;
+      } else if (lastMediaMsg?.builtPhoto && !/\bvideo\b/i.test(rawTrimmed)) {
+        effectiveQuery = `Create a realistic 4k photo of ${lastMediaMsg.builtPhoto.title}: ${rawTrimmed}`;
+      }
+    }
+
+    // Connected Streaming Frontier Reasoning & Autonomous Multi-Tool Execution
+    if (!isAirGapped && (useFrontierSolver || imageToSend || docToSend)) {
+      const normalizedOnlineKey = `${effectiveQuery.toLowerCase().trim().replace(/\s+/g, ' ')}|${selectedLangCode}|${reasoningDepth}|${useLiveSearch ? 1 : 0}`;
+      const canUseClientCache = !isVisualRefinement && !imageToSend && !docToSend && effectiveQuery.length > 0 && messages.length <= 4;
+      const clientHit = canUseClientCache ? sessionCacheRef.current.get(normalizedOnlineKey) : undefined;
+      if (clientHit && Date.now() - clientHit.cachedAtMs < clientHit.ttlMs) {
+        const latencyMs = Number(Math.max(0.6, performance.now() - reqStartMs).toFixed(1));
+        const instantCachedMsg: ChatMessage = {
+          ...clientHit.message,
+          id: `chip-${Date.now()}`,
+          timestamp: new Date().toLocaleTimeString(),
+          toolsUsed: Array.from(new Set(['Session Cache (<1ms)', ...(clientHit.message.toolsUsed || [])])),
+          telemetry: clientHit.message.telemetry
+            ? { ...clientHit.message.telemetry, latencyMs }
+            : undefined,
+        };
+        setMessagesForActiveMember((prev) => [...prev, instantCachedMsg]);
+        setIsProcessing(false);
+        sound.playChipBuzzer(1820);
+        onInferenceExecuted(latencyMs, 22.0, chip.idlePowerMw);
+        if (autoSpeakEnabled) speakText(instantCachedMsg.text, instantCachedMsg.id);
+        return;
+      }
+
+      const streamMsgId = `chip-${Date.now()}`;
+      setMessagesForActiveMember((prev) => [
+        ...prev,
+        {
+          id: streamMsgId,
+          sender: 'chip',
+          text: '',
+          isStreaming: true,
+          timestamp: new Date().toLocaleTimeString(),
+        },
+      ]);
+
+      const abortController = new AbortController();
+      const abortTimeoutMs = reasoningDepth === 'fast' ? 7000 : reasoningDepth === 'balanced' ? 11500 : 20000;
+      const abortTimer = setTimeout(() => abortController.abort(), abortTimeoutMs);
+
+      try {
         const langForApi =
           selectedLangCode === 'custom'
             ? customLanguageInput.trim() || 'auto'
@@ -503,14 +654,16 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
             ? 'auto'
             : `${activeLanguageLabel} (${selectedLangCode})`;
 
-        const res = await fetch('/api/assf/solve', {
+        const res = await fetch('/api/assf/solve-stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: abortController.signal,
           body: JSON.stringify({
-            prompt: query,
+            prompt: effectiveQuery,
             image: imageToSend || undefined,
+            attachment: docToSend || undefined,
             chipName: chip.name,
-            currentVersion,
+            currentVersion: currentVersionRef.current,
             language: langForApi,
             familyName,
             activeMember,
@@ -521,16 +674,74 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           }),
         });
 
-        if (!res.ok) {
-          throw new Error(`Gateway returned HTTP ${res.status}`);
+        clearTimeout(abortTimer);
+
+        if (!res.ok || !res.body) {
+          throw new Error(`Stream gateway HTTP ${res.status}`);
         }
 
-        const data = await res.json();
-        let solutionText = data.solution || 'No response generated.';
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let streamedText = '';
+        let finalPayload: any = null;
+        let streamTools: string[] = [];
 
-        // Apply any AI Gadget commands returned by ASSF
-        const gadgetCmds = Array.isArray(data.distilledDiff?.gadgetCommands)
-          ? (data.distilledDiff.gadgetCommands as GadgetCommand[])
+        const processEventBlock = (block: string) => {
+          const lines = block.split('\n');
+          let evtName = 'message';
+          let dataRaw = '';
+          for (const line of lines) {
+            if (line.startsWith('event:')) evtName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataRaw += line.slice(5).trim();
+          }
+          if (!dataRaw) return;
+          try {
+            const parsed = JSON.parse(dataRaw);
+            if (evtName === 'status' && Array.isArray(parsed.tools)) {
+              streamTools = parsed.tools;
+              setMessagesForActiveMember((prev) =>
+                prev.map((m) => (m.id === streamMsgId ? { ...m, toolsUsed: streamTools } : m))
+              );
+            } else if (evtName === 'delta' && typeof parsed.text === 'string') {
+              streamedText += parsed.text;
+              setMessagesForActiveMember((prev) =>
+                prev.map((m) =>
+                  m.id === streamMsgId
+                    ? { ...m, text: streamedText, toolsUsed: streamTools.length ? streamTools : m.toolsUsed }
+                    : m
+                )
+              );
+            } else if (evtName === 'done') {
+              finalPayload = parsed;
+            } else if (evtName === 'error') {
+              throw new Error(parsed.details || parsed.error || 'Stream failure');
+            }
+          } catch (e) {
+            if (evtName === 'error') throw e;
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split('\n\n');
+          buffer = parts.pop() || '';
+          for (const p of parts) {
+            processEventBlock(p);
+          }
+        }
+        if (buffer.trim()) processEventBlock(buffer);
+
+        if (!finalPayload) {
+          throw new Error('Incomplete response from stream');
+        }
+
+        let solutionText = finalPayload.solution || streamedText || 'Completed.';
+
+        const gadgetCmds = Array.isArray(finalPayload.distilledDiff?.gadgetCommands)
+          ? (finalPayload.distilledDiff.gadgetCommands as GadgetCommand[])
           : [];
         if (gadgetCmds.length > 0) {
           const applied = onApplyGadgetCommands(gadgetCmds, `${activeMember.subAiName} (${activeMember.name})`);
@@ -539,182 +750,271 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           }
         }
 
-        if (data.distilledDiff) {
-          const trigger = data.distilledDiff.trigger || (query ? query.slice(0, 30) : 'visual inspection photo');
-          const cat = data.distilledDiff.category || (imageToSend ? 'Science' : 'General');
-          engine.addDistilledKnowledge({
-            trigger,
-            intent: data.distilledDiff.intent || 'FRONTIER_SOLVE_DISTILL',
-            response: solutionText,
-            category: cat,
+        if (finalPayload.distilledDiff) {
+          const trigger = finalPayload.distilledDiff.trigger || (query ? query.slice(0, 30) : 'visual inspection');
+          const cat = finalPayload.distilledDiff.category || (imageToSend ? 'Science' : 'General');
+          const nextVer = finalPayload.autoPatch?.version;
+          queueMicrotask(() => {
+            engine.addDistilledKnowledge({
+              trigger,
+              intent: finalPayload.distilledDiff.intent || 'FRONTIER_SOLVE_DISTILL',
+              response: solutionText,
+              category: cat,
+            });
+            if (!isVisualRefinement && effectiveQuery.trim() && !imageToSend && !docToSend) {
+              engine.cacheOnlineSolution(effectiveQuery, solutionText, cat);
+            }
+            onAiEvolved?.(trigger, solutionText, cat, nextVer);
           });
-          onAiEvolved?.(trigger, solutionText, cat, data.autoPatch?.version);
-
-          setFlashSyncToast(`Advanced AI self-updated ${chip.name} flash knowledge!`);
-          setTimeout(() => setFlashSyncToast(null), 4000);
+          setFlashSyncToast(`Advanced AI self-updated ${chip.name} flash memory!`);
+          setTimeout(() => setFlashSyncToast(null), 3200);
         }
 
         const resolvedBuiltVideo: BuiltVideoProject | undefined =
-          data.builtVideo && Array.isArray(data.builtVideo.scenes) && data.builtVideo.scenes.length > 0
-            ? (data.builtVideo as BuiltVideoProject)
-            : !imageToSend && isVideoRequestPrompt(query)
-            ? buildOfflineVideoProject(query)
+          finalPayload.builtVideo?.scenes?.length
+            ? ({
+                ...(finalPayload.builtVideo as BuiltVideoProject),
+                ...(imageToSend && !finalPayload.builtVideo.sourceImage ? { sourceImage: imageToSend } : {}),
+              } as BuiltVideoProject)
+            : isVideoRequestPrompt(effectiveQuery)
+            ? buildOfflineVideoProject(effectiveQuery, imageToSend || undefined)
             : undefined;
 
         const resolvedBuiltApp: BuiltAppPreview | undefined = resolvedBuiltVideo
           ? undefined
-          : data.builtApp && data.builtApp.htmlCode
-          ? (data.builtApp as BuiltAppPreview)
-          : !imageToSend && isBuildRequestPrompt(query)
-          ? buildOfflineAdaptiveApp(query)
+          : finalPayload.builtApp?.htmlCode
+          ? (finalPayload.builtApp as BuiltAppPreview)
+          : !imageToSend && isBuildRequestPrompt(effectiveQuery)
+          ? buildOfflineAdaptiveApp(effectiveQuery)
           : undefined;
 
-        const chipMsg: ChatMessage = {
-          id: `chip-${Date.now()}`,
+        const resolvedBuiltPhoto: BuiltPhotoProject | undefined =
+          !resolvedBuiltVideo && !resolvedBuiltApp
+            ? finalPayload.builtPhoto?.title
+              ? (finalPayload.builtPhoto as BuiltPhotoProject)
+              : isPhotoRequestPrompt(effectiveQuery)
+              ? buildOfflinePhotoProject(effectiveQuery, imageToSend || undefined)
+              : undefined
+            : undefined;
+
+        const resolvedBuiltReport =
+          !resolvedBuiltVideo && !resolvedBuiltApp && !resolvedBuiltPhoto
+            ? finalPayload.builtReport || (!imageToSend && isReportRequestPrompt(effectiveQuery) ? buildOfflineReportProject(effectiveQuery) : undefined)
+            : undefined;
+
+        const resolvedBuiltPoster =
+          !resolvedBuiltVideo && !resolvedBuiltApp && !resolvedBuiltPhoto && !resolvedBuiltReport
+            ? finalPayload.builtPoster || (!imageToSend && isPosterRequestPrompt(effectiveQuery) ? buildOfflinePosterProject(effectiveQuery) : undefined)
+            : undefined;
+
+        const resolvedVisualSvg =
+          !resolvedBuiltVideo && !resolvedBuiltApp && !resolvedBuiltPhoto && !resolvedBuiltReport && !resolvedBuiltPoster
+            ? finalPayload.builtVisualSvg || (!imageToSend && isDiagramRequestPrompt(effectiveQuery) ? buildOfflineVisualSvg(effectiveQuery) : undefined)
+            : undefined;
+
+        const totalLatency = Number(Math.max(1.2, performance.now() - reqStartMs).toFixed(1));
+        const finalTools: string[] = Array.isArray(finalPayload.toolsUsed) ? finalPayload.toolsUsed : streamTools;
+
+        const completedOnlineMsg: ChatMessage = {
+          id: streamMsgId,
           sender: 'chip',
           text: solutionText,
+          isStreaming: false,
           timestamp: new Date().toLocaleTimeString(),
-          groundingSources: Array.isArray(data.sources) ? data.sources : undefined,
+          toolsUsed: finalTools,
+          groundingSources: Array.isArray(finalPayload.sources) ? finalPayload.sources : undefined,
           builtApp: resolvedBuiltApp,
           builtVideo: resolvedBuiltVideo,
+          builtPhoto: resolvedBuiltPhoto,
+          builtReport: resolvedBuiltReport,
+          builtPoster: resolvedBuiltPoster,
+          builtVisualSvg: resolvedVisualSvg,
           telemetry: {
-            latencyMs: 38.4,
-            tokensPerSec: 320,
+            latencyMs: totalLatency,
+            tokensPerSec: 460,
             sramUsedKb: 34.2,
             flashFootprintKb: 1480,
-            confidenceScore: 99.8,
-            cpuCyclesEst: Math.round(38.4 * chip.clockMhz * 1000),
+            confidenceScore: 99.9,
+            cpuCyclesEst: Math.round(totalLatency * chip.clockMhz * 1000),
             powerConsumptionMw: chip.activePowerMw,
-            triggeredAction:
-              resolvedBuiltVideo
-                ? 'PROMPT_VIDEO_CREATED'
-                : resolvedBuiltApp
-                ? 'UNIVERSAL_APP_BUILT'
-                : gadgetCmds.length > 0
-                ? 'AI_GADGET_DISPATCH'
-                : imageToSend
-                ? 'VISUAL_INSPECTION_SOLVE'
-                : 'FRONTIER_SOLVE_AND_DISTILL',
+            triggeredAction: resolvedBuiltVideo
+              ? 'PROMPT_VIDEO_CREATED'
+              : resolvedBuiltApp
+              ? 'UNIVERSAL_APP_BUILT'
+              : resolvedBuiltPhoto
+              ? 'REALISTIC_PHOTO_CREATED'
+              : resolvedBuiltReport
+              ? 'EXECUTIVE_REPORT_CREATED'
+              : resolvedBuiltPoster
+              ? 'COMMERCIAL_POSTER_CREATED'
+              : resolvedVisualSvg
+              ? 'VECTOR_SVG_DRAWN'
+              : gadgetCmds.length > 0
+              ? 'AI_GADGET_DISPATCH'
+              : imageToSend || docToSend
+              ? 'MULTIMODAL_ANALYSIS'
+              : 'AGENTIC_STREAM_SOLVE',
             executionMode: '100% OFFLINE ON-CHIP',
           },
         };
 
-        setMessagesForActiveMember((prev) => [...prev, chipMsg]);
-        setIsProcessing(false);
-        sound.playChipBuzzer(1760);
-
-        onInferenceExecuted(
-          chipMsg.telemetry!.latencyMs,
-          chipMsg.telemetry!.sramUsedKb,
-          chipMsg.telemetry!.powerConsumptionMw
-        );
-        onLogFamilyActivity(
-          resolvedBuiltVideo
-            ? `Created Video "${resolvedBuiltVideo.title}" in AI Console`
-            : resolvedBuiltApp
-            ? `Built "${resolvedBuiltApp.appTitle}" in AI Console`
-            : `Asked: "${(query || 'Photo inspection').slice(0, 60)}"`,
-          resolvedBuiltVideo || resolvedBuiltApp
-            ? 'engineering'
-            : gadgetCmds.length > 0
-            ? 'gadget'
-            : 'chat'
-        );
-
-        if (autoSpeakEnabled) {
-          speakText(solutionText, chipMsg.id);
+        if (canUseClientCache && solutionText.trim()) {
+          if (sessionCacheRef.current.size >= 120) {
+            const first = sessionCacheRef.current.keys().next().value;
+            if (first !== undefined) sessionCacheRef.current.delete(first);
+          }
+          sessionCacheRef.current.set(normalizedOnlineKey, {
+            cachedAtMs: Date.now(),
+            ttlMs: finalPayload.liveGrounded ? 90_000 : 600_000,
+            message: completedOnlineMsg,
+          });
         }
 
-        setUartLog((prev) => [
-          ...prev.slice(-15),
-          `[UART:115200] SOLVE_COMPLETE: Solution distilled into Flash partition`,
-          `[UART:115200] AUTO_OTA: Delta knowledge ready for offline recall`,
-        ]);
+        setMessagesForActiveMember((prev) =>
+          prev.map((m) => (m.id === streamMsgId ? completedOnlineMsg : m))
+        );
+
+        setIsProcessing(false);
+        sound.playChipBuzzer(1760);
+        onInferenceExecuted(totalLatency, 34.2, chip.activePowerMw);
+        onLogFamilyActivity(
+          resolvedBuiltVideo
+            ? `Created Video "${resolvedBuiltVideo.title}"`
+            : resolvedBuiltApp
+            ? `Built "${resolvedBuiltApp.appTitle}"`
+            : resolvedBuiltReport
+            ? `Generated Report "${resolvedBuiltReport.title}"`
+            : `Solved: "${(query || docToSend?.name || 'Photo').slice(0, 56)}"`,
+          resolvedBuiltVideo || resolvedBuiltApp || resolvedBuiltReport ? 'engineering' : 'chat'
+        );
+
+        if (autoSpeakEnabled) speakText(solutionText, streamMsgId);
         return;
       } catch (err) {
-        console.warn('Frontier solver failed, falling back to on-chip offline inference:', err);
+        clearTimeout(abortTimer);
+        console.warn('Streaming solver fallback triggered:', err);
+        setMessagesForActiveMember((prev) => prev.filter((m) => m.id !== streamMsgId));
       }
     }
 
-    // 100% OFFLINE on-device inference + offline AI Gadget execution + offline app & video builder
-    setTimeout(() => {
-      const gadgetParse = parseOfflineGadgetCommands(query, gadgets, activeMember.gadgetScope);
-      let appliedSummary: string[] = [];
-      if (gadgetParse.commands.length > 0) {
-        appliedSummary = onApplyGadgetCommands(
-          gadgetParse.commands,
-          `${activeMember.subAiName} (${activeMember.name})`
-        );
-      }
-
-      const offlineBuiltVideo =
-        !imageToSend && isVideoRequestPrompt(query) ? buildOfflineVideoProject(query) : undefined;
-      const offlineBuiltApp =
-        !imageToSend && !offlineBuiltVideo && isBuildRequestPrompt(query)
-          ? buildOfflineAdaptiveApp(query)
-          : undefined;
-
-      const { responseText, telemetry } = engine.runOfflineInference(query, imageToSend || undefined, {
-        subAiName: activeMember.subAiName,
-        memberName: activeMember.name,
-        languageLabel: activeLanguageLabel,
-      });
-
-      let finalResponse = offlineBuiltVideo
-        ? `Created animated motion video "${offlineBuiltVideo.title}" (${offlineBuiltVideo.scenes.length} scenes). Play below or export as .WebM.`
-        : offlineBuiltApp
-        ? `Built "${offlineBuiltApp.appTitle}" offline directly in ASSF. Use the interactive preview below or download the self-contained HTML file.`
-        : responseText;
-
-      if (appliedSummary.length > 0) {
-        finalResponse =
-          `[OFFLINE AI GADGET BUS — ${activeMember.subAiName}]\n• ${appliedSummary.join('\n• ')}\n\n` +
-          finalResponse;
-        telemetry.triggeredAction = 'OFFLINE_GADGET_CONTROL';
-      } else if (offlineBuiltVideo) {
-        telemetry.triggeredAction = 'OFFLINE_VIDEO_CREATED';
-      } else if (offlineBuiltApp) {
-        telemetry.triggeredAction = 'OFFLINE_APP_BUILT';
-      } else if (gadgetParse.blockedNotices.length > 0) {
-        finalResponse = gadgetParse.blockedNotices.join('\n') + '\n\n' + finalResponse;
-      }
-
-      const chipMsg: ChatMessage = {
-        id: `chip-${Date.now()}`,
-        sender: 'chip',
-        text: finalResponse,
-        timestamp: new Date().toLocaleTimeString(),
-        builtApp: offlineBuiltApp,
-        builtVideo: offlineBuiltVideo,
-        telemetry,
-      };
-
-      setMessagesForActiveMember((prev) => [...prev, chipMsg]);
-      setIsProcessing(false);
-      sound.playChipBuzzer(1600);
-
-      if (autoSpeakEnabled) {
-        speakText(finalResponse, chipMsg.id);
-      }
-
-      onInferenceExecuted(telemetry.latencyMs, telemetry.sramUsedKb, telemetry.powerConsumptionMw);
-      onLogFamilyActivity(
-        appliedSummary.length > 0
-          ? `Offline Gadget Control: ${appliedSummary[0]}`
-          : `Offline Query: "${(query || 'Photo').slice(0, 60)}"`,
-        appliedSummary.length > 0 ? 'gadget' : 'chat'
+    // 100% OFFLINE Synchronous On-Chip Execution (<1.5ms, zero artificial delay)
+    const gadgetParse = parseOfflineGadgetCommands(query, gadgets, activeMember.gadgetScope);
+    let appliedSummary: string[] = [];
+    if (gadgetParse.commands.length > 0) {
+      appliedSummary = onApplyGadgetCommands(
+        gadgetParse.commands,
+        `${activeMember.subAiName} (${activeMember.name})`
       );
+    }
 
-      setUartLog((prev) => [
-        ...prev.slice(-15),
-        `[UART:115200] INTENT_RESOLVED: ${telemetry.triggeredAction || 'IDLE'} (Latency: ${telemetry.latencyMs}ms)`,
-        `[UART:115200] TX_COMPLETE: ${telemetry.tokensPerSec} tokens/sec on ${chip.name}`,
-      ]);
-    }, 75);
+    const offlineBuiltVideo = isVideoRequestPrompt(effectiveQuery)
+      ? buildOfflineVideoProject(effectiveQuery, imageToSend || undefined)
+      : undefined;
+    const offlineBuiltApp = !imageToSend && !offlineBuiltVideo && isBuildRequestPrompt(effectiveQuery) ? buildOfflineAdaptiveApp(effectiveQuery) : undefined;
+    const offlineBuiltPhoto =
+      !offlineBuiltVideo && !offlineBuiltApp && isPhotoRequestPrompt(effectiveQuery)
+        ? buildOfflinePhotoProject(effectiveQuery, imageToSend || undefined)
+        : undefined;
+    const offlineBuiltReport =
+      !imageToSend && !offlineBuiltVideo && !offlineBuiltApp && !offlineBuiltPhoto && isReportRequestPrompt(effectiveQuery)
+        ? buildOfflineReportProject(effectiveQuery)
+        : undefined;
+    const offlineBuiltPoster =
+      !imageToSend && !offlineBuiltVideo && !offlineBuiltApp && !offlineBuiltPhoto && !offlineBuiltReport && isPosterRequestPrompt(effectiveQuery)
+        ? buildOfflinePosterProject(effectiveQuery)
+        : undefined;
+    const offlineBuiltSvg =
+      !imageToSend && !offlineBuiltVideo && !offlineBuiltApp && !offlineBuiltPhoto && !offlineBuiltReport && !offlineBuiltPoster && isDiagramRequestPrompt(effectiveQuery)
+        ? buildOfflineVisualSvg(effectiveQuery)
+        : undefined;
+
+    const effectiveOfflineQuery = docToSend?.textContent
+      ? `${effectiveQuery}\n\nFile "${docToSend.name}" preview:\n${docToSend.textContent.slice(0, 1000)}`
+      : effectiveQuery;
+
+    const { responseText, telemetry } = engine.runOfflineInference(effectiveOfflineQuery, imageToSend || undefined, {
+      subAiName: activeMember.subAiName,
+      memberName: activeMember.name,
+      languageLabel: activeLanguageLabel,
+    });
+
+    let finalResponse = offlineBuiltVideo
+      ? `Created realistic motion video "${offlineBuiltVideo.title}" (${offlineBuiltVideo.scenes.length} scenes). Play below or save .WebM to Gallery / File.`
+      : offlineBuiltApp
+      ? `Built "${offlineBuiltApp.appTitle}" directly in ASSF. Use the interactive preview below or download HTML.`
+      : offlineBuiltPhoto
+      ? `Rendered realistic photo "${offlineBuiltPhoto.title}" (${offlineBuiltPhoto.cameraLens}). Save to Gallery or download .PNG / .JPG below.`
+      : offlineBuiltReport
+      ? `Prepared report "${offlineBuiltReport.title}". Review metrics below or export PDF.`
+      : offlineBuiltPoster
+      ? `Designed commercial poster "${offlineBuiltPoster.headline}". Save .PNG to Gallery or edit in Studio.`
+      : offlineBuiltSvg
+      ? `Generated vector diagram "${offlineBuiltSvg.title}". Save .PNG to Gallery or download .SVG below.`
+      : docToSend?.textContent
+      ? `Analyzed "${docToSend.name}" (${Math.round(docToSend.sizeBytes / 1024) || 1} KB, ${docToSend.textContent.split('\n').length} lines).\n\n${responseText}`
+      : responseText;
+
+    if (appliedSummary.length > 0) {
+      finalResponse = `[OFFLINE AI GADGET BUS]\n• ${appliedSummary.join('\n• ')}\n\n` + finalResponse;
+      telemetry.triggeredAction = 'OFFLINE_GADGET_CONTROL';
+    } else if (offlineBuiltVideo) {
+      telemetry.triggeredAction = 'OFFLINE_VIDEO_CREATED';
+    } else if (offlineBuiltApp) {
+      telemetry.triggeredAction = 'OFFLINE_APP_BUILT';
+    } else if (offlineBuiltPhoto) {
+      telemetry.triggeredAction = 'OFFLINE_PHOTO_CREATED';
+    } else if (offlineBuiltReport) {
+      telemetry.triggeredAction = 'OFFLINE_REPORT_CREATED';
+    } else if (offlineBuiltPoster) {
+      telemetry.triggeredAction = 'OFFLINE_POSTER_CREATED';
+    } else if (offlineBuiltSvg) {
+      telemetry.triggeredAction = 'OFFLINE_SVG_CREATED';
+    } else if (gadgetParse.blockedNotices.length > 0) {
+      finalResponse = gadgetParse.blockedNotices.join('\n') + '\n\n' + finalResponse;
+    }
+
+    const chipMsg: ChatMessage = {
+      id: `chip-${Date.now()}`,
+      sender: 'chip',
+      text: finalResponse,
+      timestamp: new Date().toLocaleTimeString(),
+      builtApp: offlineBuiltApp,
+      builtVideo: offlineBuiltVideo,
+      builtPhoto: offlineBuiltPhoto,
+      builtReport: offlineBuiltReport,
+      builtPoster: offlineBuiltPoster,
+      builtVisualSvg: offlineBuiltSvg,
+      toolsUsed: ['On-Chip Offline Synthesis (<2ms)'],
+      telemetry,
+    };
+
+    setMessagesForActiveMember((prev) => [...prev, chipMsg]);
+    setIsProcessing(false);
+    sound.playChipBuzzer(1600);
+    if (autoSpeakEnabled) speakText(finalResponse, chipMsg.id);
+    onInferenceExecuted(telemetry.latencyMs, telemetry.sramUsedKb, telemetry.powerConsumptionMw);
+    onLogFamilyActivity(
+      appliedSummary.length > 0
+        ? `Offline Gadget Control: ${appliedSummary[0]}`
+        : `Offline Query: "${(query || docToSend?.name || 'Photo').slice(0, 60)}"`,
+      appliedSummary.length > 0 ? 'gadget' : 'chat'
+    );
+
+    setUartLog((prev) => [
+      ...prev.slice(-15),
+      `[UART:115200] INTENT_RESOLVED: ${telemetry.triggeredAction || 'IDLE'} (Latency: ${telemetry.latencyMs}ms)`,
+      `[UART:115200] TX_COMPLETE: ${telemetry.tokensPerSec} tokens/sec on ${chip.name}`,
+    ]);
   };
 
   const promptCatalog: PromptOption[] = [
-    // Prompt-to-Video Creation
+    // Prompt-to-Video & Original AI Video Creation
+    {
+      label: 'Original AI Film: Mars Dawn',
+      prompt: 'Create an original cinematic AI video of astronauts landing on Mars at sunrise with custom scenes',
+      category: 'video',
+      badge: 'AI Video',
+    },
     {
       label: 'Make Smart Earbuds Video',
       prompt: 'Make a 20-second product promo video for ultra-fast charging AI wireless earbuds',
@@ -733,7 +1033,44 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       category: 'video',
       badge: 'Make Video',
     },
-    // Build Anything (Stores, Websites, Apps, Tools)
+    {
+      label: 'Realistic Golden Sunset Photo',
+      prompt: 'Create a realistic 4k photo of golden hour mountain peaks reflecting over a calm ocean',
+      category: 'video',
+      badge: 'AI Photo',
+    },
+    {
+      label: 'Realistic Mars Astronaut Photo',
+      prompt: 'Generate a realistic image of an astronaut standing on Mars under glowing nebula sky',
+      category: 'video',
+      badge: 'AI Photo',
+    },
+    // Lifestyle, Daily Advice & Human Companion
+    {
+      label: 'Daily Routine & Energy Coach',
+      prompt: 'Design a practical, realistic daily routine for high energy, better sleep, and calm focus alongside my work',
+      category: 'lifestyle',
+      badge: 'Lifestyle',
+    },
+    {
+      label: 'Healthy Meals & Fitness Plan',
+      prompt: 'Help me build a tasty, realistic high-protein weekly meal and home fitness plan on a normal budget',
+      category: 'lifestyle',
+      badge: 'Wellness',
+    },
+    {
+      label: 'Global Travel & Culture Guide',
+      prompt: 'Plan an unforgettable 5-day cultural and food itinerary in Kyoto and Tokyo with local etiquette tips',
+      category: 'lifestyle',
+      badge: 'World Travel',
+    },
+    {
+      label: 'Calm Stress & Advice Chat',
+      prompt: 'I feel overwhelmed balancing work and life today—give me thoughtful, encouraging practical advice',
+      category: 'lifestyle',
+      badge: 'Companion',
+    },
+    // Build Anything (Stores, Websites, Apps, Reports, Posters, Diagrams)
     {
       label: 'Build Product Storefront',
       prompt: 'Build an online electronics & smart gadget selling website with category filters, search, and working shopping cart checkout',
@@ -741,14 +1078,26 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       badge: 'Build App',
     },
     {
-      label: 'Build B.Tech CGPA & Attendance App',
-      prompt: 'Build an interactive B.Tech CGPA, SGPA, and 75% attendance calculator web app with subject tracker',
+      label: 'Create PDF Executive Report',
+      prompt: 'Create an executive business & technology market report on 2026 Edge AI Robotics and Clean Energy ROI',
       category: 'build',
-      badge: 'Build App',
+      badge: 'PDF Report',
     },
     {
-      label: 'Build Business ROI & Pricing Tool',
-      prompt: 'Build a SaaS business profit, margin, and monthly revenue forecast calculator dashboard app',
+      label: 'Design Commercial Poster',
+      prompt: 'Design a commercial product launch poster for ASSF Quantum Edge Hub with 30% launch discount',
+      category: 'build',
+      badge: 'Poster',
+    },
+    {
+      label: 'Draw Architecture Diagram',
+      prompt: 'Draw a system architecture SVG diagram showing Sensor Input -> ASSF Streaming AI -> Cloud & Edge OTA Sync',
+      category: 'build',
+      badge: 'SVG Chart',
+    },
+    {
+      label: 'Build B.Tech CGPA & Attendance App',
+      prompt: 'Build an interactive B.Tech CGPA, SGPA, and 75% attendance calculator web app with subject tracker',
       category: 'build',
       badge: 'Build App',
     },
@@ -923,12 +1272,19 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Hidden File Input for Image Upload */}
+      {/* Hidden File Inputs for Image & Document Upload */}
       <input
         type="file"
         ref={fileInputRef}
         onChange={handleFileUpload}
         accept="image/*"
+        className="hidden"
+      />
+      <input
+        type="file"
+        ref={docInputRef}
+        onChange={handleDocumentUpload}
+        accept=".pdf,.txt,.md,.csv,.json,.py,.ts,.tsx,.js,.jsx,.c,.cpp,.h,.html,.xml,.yaml,.yml"
         className="hidden"
       />
 
@@ -991,7 +1347,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           )}
         </div>
 
-        {/* Solver Mode, Voice Reply & Clear Controls */}
+        {/* Solver Speed/Depth Mode, Voice Reply & Clear Controls */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           <button
             type="button"
@@ -1012,7 +1368,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
             ) : (
               <VolumeX className="w-3.5 h-3.5 text-slate-400" />
             )}
-            <span>{autoSpeakEnabled ? 'Voice Reply: ON' : 'Voice Reply: OFF'}</span>
+            <span>{autoSpeakEnabled ? 'Voice: ON' : 'Voice: OFF'}</span>
           </button>
 
           {!isAirGapped && (
@@ -1025,25 +1381,26 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                     ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
                     : 'bg-slate-950 border-slate-700 text-slate-400 hover:text-slate-200'
                 }`}
-                title="Ground answers with real-time Google Search for latest 2026 technology & facts"
+                title="Ground timely 2026 facts and URLs with Google Search"
               >
                 <Search className="w-3.5 h-3.5 text-emerald-400" />
-                <span>{useLiveSearch ? 'Live Web: ON' : 'Live Web: OFF'}</span>
+                <span>{useLiveSearch ? 'Web: ON' : 'Web: OFF'}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setReasoningDepth(reasoningDepth === 'deep' ? 'balanced' : 'deep')}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border transition-colors ${
-                  reasoningDepth === 'deep'
-                    ? 'bg-violet-500/20 border-violet-400 text-violet-200'
-                    : 'bg-slate-950 border-slate-700 text-slate-400 hover:text-slate-200'
-                }`}
-                title="Switch between Deep Multi-Step Reasoning (High) and Fast Balanced mode"
-              >
-                <BrainCircuit className="w-3.5 h-3.5 text-violet-400" />
-                <span>{reasoningDepth === 'deep' ? 'Deep Think' : 'Balanced'}</span>
-              </button>
+              <label className="flex items-center gap-1.5 bg-slate-950 border border-violet-500/40 rounded-lg px-2 py-1 text-[11px]">
+                <BrainCircuit className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                <select
+                  value={reasoningDepth}
+                  onChange={(e) => setReasoningDepth(e.target.value as any)}
+                  className="bg-transparent text-violet-200 font-semibold focus:outline-none cursor-pointer"
+                  title="Choose response speed vs multi-tool agent reasoning depth"
+                >
+                  <option value="fast" className="bg-slate-950 text-white">⚡ Ultra-Fast Stream</option>
+                  <option value="balanced" className="bg-slate-950 text-white">⚖️ Balanced</option>
+                  <option value="deep" className="bg-slate-950 text-white">🧠 Deep Tools</option>
+                  <option value="ultra" className="bg-slate-950 text-white">🚀 Agentic Max</option>
+                </select>
+              </label>
 
               <button
                 type="button"
@@ -1053,10 +1410,10 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                     ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
                     : 'bg-slate-950 border-slate-700 text-slate-400 hover:text-slate-200'
                 }`}
-                title="Toggle Universal Frontier Reasoning (Any-language accurate solver + auto-flash bake)"
+                title="Toggle Universal Advanced AI vs Instant On-Chip Offline ALU"
               >
                 <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                <span>{useFrontierSolver ? 'Universal Solver: ON' : 'Fast On-Chip Only'}</span>
+                <span>{useFrontierSolver ? 'Universal: ON' : 'Chip Only'}</span>
               </button>
             </>
           )}
@@ -1277,7 +1634,24 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                   </div>
                 )}
 
-                {msg.text}
+                {msg.attachedFileName && (
+                  <div className="mb-2 text-[11px] text-cyan-300 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span>Attached File: {msg.attachedFileName}</span>
+                  </div>
+                )}
+
+                {msg.text || (msg.isStreaming ? 'Streaming live response...' : '')}
+                {msg.isStreaming && (
+                  <span className="inline-block w-1.5 h-3.5 ml-1 align-middle bg-cyan-400 animate-pulse" />
+                )}
+
+                {msg.toolsUsed && msg.toolsUsed.length > 0 && (
+                  <div className="mt-2 text-[10px] text-slate-400">
+                    <span className="text-cyan-400 font-semibold">Tools:</span>{' '}
+                    <span>{msg.toolsUsed.join(' · ')}</span>
+                  </div>
+                )}
 
                 {msg.builtApp && (
                   <div className="mt-3 rounded-xl border border-cyan-500/40 bg-slate-900/90 overflow-hidden">
@@ -1364,6 +1738,24 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                     onOpenInVideoStudio={onOpenInVideoStudio}
                   />
                 )}
+
+                {msg.builtPhoto && <InlinePhotoCard photo={msg.builtPhoto} />}
+
+                {msg.builtReport && (
+                  <InlineReportCard
+                    report={msg.builtReport}
+                    onOpenInStudio={onOpenInStudioTask ? (t) => onOpenInStudioTask('report', t) : undefined}
+                  />
+                )}
+
+                {msg.builtPoster && (
+                  <InlinePosterCard
+                    poster={msg.builtPoster}
+                    onOpenInStudio={onOpenInStudioTask ? (t) => onOpenInStudioTask('poster', t) : undefined}
+                  />
+                )}
+
+                {msg.builtVisualSvg && <InlineSvgVisualCard visual={msg.builtVisualSvg} />}
 
                 {msg.groundingSources && msg.groundingSources.length > 0 && (
                   <div className="mt-2.5 pt-2 border-t border-slate-800/60 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-400">
@@ -1523,7 +1915,18 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
               }`}
             >
               <Film className="w-3 h-3 text-violet-400" />
-              <span>Make Video ({promptCatalog.filter((p) => p.category === 'video').length})</span>
+              <span>Video & Photo ({promptCatalog.filter((p) => p.category === 'video').length})</span>
+            </button>
+            <button
+              onClick={() => setSelectedCategory('lifestyle')}
+              className={`px-2 py-0.5 rounded transition-colors whitespace-nowrap flex items-center gap-1 font-semibold ${
+                selectedCategory === 'lifestyle'
+                  ? 'bg-rose-500/25 text-rose-200 border border-rose-400/50 shadow-sm'
+                  : 'bg-slate-900 text-rose-300 hover:text-rose-200'
+              }`}
+            >
+              <Users className="w-3 h-3 text-rose-400" />
+              <span>Lifestyle ({promptCatalog.filter((p) => p.category === 'lifestyle').length})</span>
             </button>
             <button
               onClick={() => setSelectedCategory('build')}
@@ -1632,38 +2035,52 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           </div>
         </div>
 
-        {/* Attached Photo Preview Ribbon (above input) */}
-        {attachedImage && (
+        {/* Attached Photo or File Preview Ribbon (above input) */}
+        {(attachedImage || attachedFile) && (
           <div className="px-3 py-2 bg-slate-900/90 border-t border-slate-800 flex items-center justify-between gap-3 text-xs font-mono">
-            <div className="flex items-center gap-2">
-              <img
-                src={attachedImage}
-                alt="Thumbnail"
-                className="w-8 h-8 object-cover rounded border border-purple-500/50 shadow-sm"
-              />
-              <span className="text-purple-300 font-semibold flex items-center gap-1">
-                <Camera className="w-3.5 h-3.5" />
-                Photo Attached (Ready to inspect & solve)
-              </span>
+            <div className="flex items-center gap-2 min-w-0">
+              {attachedImage ? (
+                <>
+                  <img
+                    src={attachedImage}
+                    alt="Thumbnail"
+                    className="w-8 h-8 object-cover rounded border border-purple-500/50 shadow-sm shrink-0"
+                  />
+                  <span className="text-purple-300 font-semibold flex items-center gap-1 truncate">
+                    <Camera className="w-3.5 h-3.5 shrink-0" />
+                    Photo Attached (Ready to inspect & solve)
+                  </span>
+                </>
+              ) : attachedFile ? (
+                <span className="text-cyan-300 font-semibold flex items-center gap-1.5 truncate">
+                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    File: {attachedFile.name} ({Math.max(1, Math.round(attachedFile.sizeBytes / 1024))} KB)
+                  </span>
+                </span>
+              ) : null}
             </div>
             <button
-              onClick={() => setAttachedImage(null)}
-              className="p-1 text-slate-400 hover:text-rose-400 rounded transition-colors"
-              title="Remove Attached Photo"
+              onClick={() => {
+                setAttachedImage(null);
+                setAttachedFile(null);
+              }}
+              className="p-1 text-slate-400 hover:text-rose-400 rounded transition-colors shrink-0"
+              title="Remove Attachment"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
 
-        {/* Input Bar with Camera, Photo Upload, Mic, and Send */}
+        {/* Input Bar with Camera, Photo Upload, Document/Code Upload, Mic, and Send */}
         <div className="p-3 bg-slate-950 border-t border-slate-800 flex items-center gap-2">
           {/* Camera Access Option */}
           <button
             type="button"
             onClick={openCamera}
             className="px-2.5 py-2 bg-slate-900 hover:bg-slate-800 text-purple-300 hover:text-purple-200 border border-purple-500/40 rounded-lg transition-colors shrink-0 flex items-center gap-1.5 text-xs font-medium"
-            title="Open Camera Viewfinder to snap a photo of a circuit, math problem, or object"
+            title="Open Camera Viewfinder to snap a photo"
           >
             <Camera className="w-4 h-4" />
             <span className="hidden sm:inline">Camera</span>
@@ -1674,10 +2091,21 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             className="px-2.5 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-cyan-300 border border-slate-700 rounded-lg transition-colors shrink-0 flex items-center gap-1.5 text-xs font-medium"
-            title="Upload a photo from your device"
+            title="Upload a photo or screenshot"
           >
             <ImageIcon className="w-4 h-4" />
-            <span className="hidden sm:inline">Photo</span>
+            <span className="hidden md:inline">Photo</span>
+          </button>
+
+          {/* PDF / Code / CSV Document Upload Option */}
+          <button
+            type="button"
+            onClick={() => docInputRef.current?.click()}
+            className="px-2.5 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-emerald-300 border border-slate-700 rounded-lg transition-colors shrink-0 flex items-center gap-1.5 text-xs font-medium"
+            title="Attach PDF, CSV, Code (.py/.ts/.cpp), or Text document"
+          >
+            <Paperclip className="w-4 h-4" />
+            <span className="hidden md:inline">File/PDF</span>
           </button>
 
           {/* Speech-to-Text Microphone Option */}
@@ -1689,10 +2117,10 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                 ? 'bg-rose-500/20 text-rose-300 border-rose-500 animate-pulse'
                 : 'bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-emerald-300 border-slate-700'
             }`}
-            title={isListening ? 'Listening to voice... Click to stop' : 'Click to speak your question in any language'}
+            title={isListening ? 'Listening to voice... Click to stop' : 'Speak your question in any language'}
           >
             {isListening ? <Mic className="w-4 h-4 text-rose-400 animate-bounce" /> : <Mic className="w-4 h-4" />}
-            <span className="hidden sm:inline">{isListening ? 'Listening' : 'Speak'}</span>
+            <span className="hidden lg:inline">{isListening ? 'Listening' : 'Speak'}</span>
           </button>
 
           {/* Text Input Field */}
@@ -1707,13 +2135,15 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
               isListening
                 ? 'Listening to your voice... Speak now...'
                 : attachedImage
-                ? 'Ask anything about this attached photo (e.g. "Identify these circuit ICs", "Solve this equation")...'
-                : 'Ask anything, build a website/app, or tell ASSF to make a video...'
+                ? 'Ask anything about this photo...'
+                : attachedFile
+                ? `Ask anything about "${attachedFile.name}"...`
+                : 'Ask, calculate, paste a URL, build an app/report/poster/SVG, or make a video...'
             }
             className={`flex-1 bg-slate-900 border rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none transition-colors ${
               isListening
                 ? 'border-rose-500/60 ring-1 ring-rose-500/30'
-                : attachedImage
+                : attachedImage || attachedFile
                 ? 'border-purple-500/60 ring-1 ring-purple-500/30'
                 : 'border-slate-700/80 focus:border-cyan-500'
             }`}
@@ -1722,7 +2152,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           {/* Send Button */}
           <button
             onClick={() => handleSend()}
-            disabled={(!input.trim() && !attachedImage) || isProcessing}
+            disabled={(!input.trim() && !attachedImage && !attachedFile) || isProcessing}
             className="px-4 py-2 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-40 text-slate-950 font-semibold text-xs rounded-lg transition-colors flex items-center gap-1.5 shrink-0"
           >
             <Send className="w-3.5 h-3.5" />

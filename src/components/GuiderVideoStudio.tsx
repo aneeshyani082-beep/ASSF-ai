@@ -137,7 +137,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       'In Creator and Biz Studio, design export-ready posters in PNG, build executive reports with live web citations, render animated promo videos, analyze business profit and ROAS, and generate working online stores and web apps.',
     keyTakeaways: [
       'Poster Designer exports crisp PNG flyers in multiple sizes',
-      'Video Studio records animated multi-scene .webm promo videos',
+      'AI Video Editor Pro edits multi-track timelines & exports 30/60 FPS .webm films',
       'Store & App Builder previews live e-commerce websites with working carts',
     ],
     accentColor: '#38bdf8',
@@ -190,7 +190,7 @@ const GUIDER_FAQ: { question: string; answer: string; actionTab?: MainTab; actio
   {
     question: 'How do I create posters, reports, videos, analytics, or a shopping website?',
     answer:
-      'Open "Creator & Biz" in the top bar. Pick Poster Designer (PNG), Report Builder (HTML/Markdown), Video Studio (.WebM video), Business Analytics (CSV + AI insights), or Store & App Builder (live product website with cart).',
+      'Open "Creator & Biz" in the top bar. Pick Poster Designer (PNG), Report Builder (HTML/Markdown), AI Video Editor Pro (multi-track timeline & .WebM export), Business Analytics (CSV + AI insights), or Store & App Builder (live product website with cart).',
     actionTab: 'studio',
     actionLabel: 'Open Creator & Biz',
   },
@@ -575,10 +575,29 @@ export const GuiderVideoStudio: React.FC<GuiderVideoStudioProps> = ({
     const lower = q.toLowerCase();
 
     if (
+      lower.includes('who is the creator') ||
+      lower.includes('about the creator') ||
+      lower.includes('who is fahad') ||
+      lower.includes('creator do')
+    ) {
+      setGuiderMessages((prev) => [
+        ...prev,
+        userMsg,
+        {
+          id: `ga-${Date.now() + 1}`,
+          sender: 'guider',
+          text: 'Fahadsha — the creator of ASSF and founder of ASSF Technology — is an entrepreneur working on different up-growing, futuristic modes of system development.',
+        },
+      ]);
+      return;
+    }
+
+    if (
       lower.includes('who created') ||
       lower.includes('who made') ||
       lower.includes('who built') ||
       lower.includes('created by') ||
+      lower.includes('creation') ||
       lower.includes('creator') ||
       lower.includes('founder')
     ) {
@@ -588,7 +607,7 @@ export const GuiderVideoStudio: React.FC<GuiderVideoStudioProps> = ({
         {
           id: `ga-${Date.now() + 1}`,
           sender: 'guider',
-          text: 'ASSF was created by Fahadsha and ASSF Technology, powered by Gemini Argon.',
+          text: 'ASSF was created by Fahadsha and ASSF Technology, powered by Gemini Argon. Fahadsha is an entrepreneur working on different up-growing, futuristic modes of system development.',
         },
       ]);
       return;

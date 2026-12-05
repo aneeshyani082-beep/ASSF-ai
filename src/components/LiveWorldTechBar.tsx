@@ -20,6 +20,9 @@ interface LiveWorldTechBarProps {
   sources: GroundingSource[];
   lastSyncAt: string | null;
   versionTag: string;
+  liveVersion: string;
+  autoSecondUpdate: boolean;
+  onToggleSecondUpdate: () => void;
   nextSyncSec: number;
   evolvedCount: number;
   isSyncing: boolean;
@@ -48,6 +51,9 @@ export const LiveWorldTechBar: React.FC<LiveWorldTechBarProps> = ({
   sources,
   lastSyncAt,
   versionTag,
+  liveVersion,
+  autoSecondUpdate,
+  onToggleSecondUpdate,
   nextSyncSec,
   evolvedCount,
   isSyncing,
@@ -99,22 +105,38 @@ export const LiveWorldTechBar: React.FC<LiveWorldTechBarProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 text-[11px]">
+          {!isAirGapped && (
+            <button
+              type="button"
+              onClick={onToggleSecondUpdate}
+              className={`px-2 py-0.5 rounded border font-semibold tabular-nums flex items-center gap-1.5 transition-colors ${
+                autoSecondUpdate
+                  ? 'bg-cyan-950/70 border-cyan-500/40 text-cyan-200'
+                  : 'bg-slate-950 border-slate-700 text-slate-400'
+              }`}
+              title="Toggle continuous new version update every 1 second"
+            >
+              <span className={`w-1.5 h-1.5 rounded-full ${autoSecondUpdate ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
+              <span>1s Ver: {liveVersion}</span>
+            </button>
+          )}
+
           <span
             className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-violet-950/60 border border-violet-500/40 text-violet-200 font-semibold"
-            title="Every minute and every prompt automatically updates ASSF with new Advanced AI knowledge"
+            title="Every second and every prompt automatically updates ASSF with Advanced AI knowledge"
           >
             <Sparkles className="w-3 h-3 text-violet-400" />
-            <span>AI Evolved +{evolvedCount}</span>
+            <span>AI +{evolvedCount}</span>
           </span>
 
           {!isAirGapped && (
-            <span className="text-slate-400 hidden sm:inline tabular-nums">
-              Next sync in <strong className="text-cyan-300">{nextSyncSec}s</strong>
+            <span className="text-slate-400 hidden xl:inline tabular-nums">
+              Web {nextSyncSec}s
             </span>
           )}
 
           {lastSyncAt && (
-            <span className="text-slate-500 hidden lg:inline">
+            <span className="text-slate-500 hidden 2xl:inline">
               · {lastSyncAt} · {versionTag}
             </span>
           )}

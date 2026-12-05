@@ -161,8 +161,40 @@ export interface BuiltAppPreview {
   htmlCode: string;
 }
 
-export type VideoVisualStyle = 'orbits' | 'wave' | 'bars' | 'grid' | 'particles' | 'rocket';
-export type VideoPalette = 'cyan' | 'emerald' | 'amber' | 'violet';
+export type VideoVisualStyle =
+  | 'orbits'
+  | 'wave'
+  | 'bars'
+  | 'grid'
+  | 'particles'
+  | 'rocket'
+  | 'aurora'
+  | 'cosmos'
+  | 'cityscape'
+  | 'neural';
+export type VideoPalette = 'cyan' | 'emerald' | 'amber' | 'violet' | 'rose' | 'gold';
+export type VideoCameraMotion = 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right' | 'ken-burns';
+export type VideoMood = 'cinematic' | 'upbeat' | 'ambient' | 'cyber' | 'inspiring';
+export type VideoColorGrade =
+  | 'natural'
+  | 'kodak-film'
+  | 'teal-orange'
+  | 'noir-contrast'
+  | 'warm-sunset'
+  | 'cyber-neon';
+export type VideoHudMode = 'cinema' | 'editorial' | 'clean';
+export type VideoAspectRatio = '16:9' | '9:16' | '1:1';
+export type VideoTransition = 'dissolve' | 'cut' | 'fade-black' | 'slide-left' | 'zoom-blur';
+
+export interface VideoColorSettings {
+  brightness: number; // 70 - 130 (default 100)
+  contrast: number;   // 75 - 140 (default 100)
+  saturation: number; // 0 - 160 (default 105)
+  warmth: number;     // -30 - 30 (default 0)
+  grain: number;      // 0 - 100 (default 38)
+  vignette: number;   // 0 - 100 (default 48)
+  atmosphere: number; // 0 - 150 (default 100)
+}
 
 export interface VideoScene {
   title: string;
@@ -170,15 +202,95 @@ export interface VideoScene {
   caption: string;
   metricBadge: string;
   voiceover: string;
+  subtitle?: string;
   durationSec: number;
   palette: VideoPalette;
   visualStyle?: VideoVisualStyle;
+  cameraMotion?: VideoCameraMotion;
+  motionIntensity?: number; // 0.3 - 2.0 (default 1.0)
+  transition?: VideoTransition;
+  transitionSec?: number; // 0.2 - 1.2 (default 0.55)
+  sceneArtworkSvg?: string;
+  mediaImage?: string; // Per-scene uploaded photo or AI frame
+  recordedAudioUrl?: string; // Per-scene recorded microphone audio clip
+  environmentHint?: string;
 }
 
 export interface BuiltVideoProject {
   title: string;
-  aspectRatio?: '16:9' | '9:16';
+  aspectRatio?: VideoAspectRatio;
+  mood?: VideoMood;
+  colorGrade?: VideoColorGrade;
+  hudMode?: VideoHudMode;
+  colorSettings?: VideoColorSettings;
+  musicVolume?: number; // 0 - 1 (default 0.7)
+  customMusicUrl?: string;
+  customMusicName?: string;
+  fps?: 30 | 60;
+  directorNotes?: string;
+  sourceImage?: string;
   scenes: VideoScene[];
+}
+
+export type PosterThemeKey = 'cyan' | 'indigo' | 'emerald' | 'sunset' | 'ivory';
+
+export interface BuiltPosterData {
+  brand: string;
+  headline: string;
+  subheadline: string;
+  badge: string;
+  cta: string;
+  footerNote: string;
+  theme: PosterThemeKey;
+}
+
+export interface BuiltReportData {
+  title: string;
+  subtitle: string;
+  executiveSummary: string;
+  keyMetrics: Array<{ label: string; value: string; trend: string }>;
+  sections: Array<{ heading: string; analysis: string; points: string[] }>;
+  recommendations: string[];
+}
+
+export interface BuiltVisualSvgData {
+  title: string;
+  summary: string;
+  svgCode: string;
+}
+
+export type PhotoAspect = '16:9' | '4:3' | '1:1' | '9:16';
+export type PhotoLighting = 'golden-hour' | 'studio-rim' | 'neon-night' | 'overcast-soft' | 'cosmic-glow';
+export type PhotoTheme =
+  | 'nature'
+  | 'space'
+  | 'city'
+  | 'product'
+  | 'ocean'
+  | 'portrait'
+  | 'architecture'
+  | 'sunset'
+  | 'cyber'
+  | 'custom';
+
+export interface BuiltPhotoProject {
+  title: string;
+  caption: string;
+  aspectRatio: PhotoAspect;
+  lighting: PhotoLighting;
+  theme: PhotoTheme;
+  cameraLens: string;
+  paletteColors: [string, string, string, string];
+  sceneArtworkSvg?: string;
+  sourceImage?: string;
+}
+
+export interface AttachedDocumentPayload {
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  textContent?: string;
+  base64Data?: string;
 }
 
 export interface LivePulseItem {
@@ -197,11 +309,18 @@ export interface ChatMessage {
   text: string;
   timestamp: string;
   image?: string;
+  attachedFileName?: string;
   hasAudio?: boolean;
+  isStreaming?: boolean;
+  toolsUsed?: string[];
   telemetry?: InferenceTelemetry;
   groundingSources?: GroundingSource[];
   builtApp?: BuiltAppPreview;
   builtVideo?: BuiltVideoProject;
+  builtPhoto?: BuiltPhotoProject;
+  builtReport?: BuiltReportData;
+  builtPoster?: BuiltPosterData;
+  builtVisualSvg?: BuiltVisualSvgData;
 }
 
 export interface GpioPin {

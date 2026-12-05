@@ -111,6 +111,7 @@ export default function App() {
   const [lastPulseSyncAt, setLastPulseSyncAt] = useState<string | null>(null);
   const [isPulseSyncing, setIsPulseSyncing] = useState<boolean>(false);
   const [nextPulseSec, setNextPulseSec] = useState<number>(60);
+  const [autoSecondUpdateEnabled, setAutoSecondUpdateEnabled] = useState<boolean>(true);
   const seenPulseTitlesRef = useRef<Set<string>>(new Set());
 
   // Hydrate EdgeInferenceEngine on startup with all previously evolved Advanced AI rules
@@ -306,6 +307,54 @@ export default function App() {
       clearInterval(countdownTimer);
     };
   }, [isAirGapped, syncLiveWorldTechPulse]);
+
+  // Continuous Every-1-Second New Version Evolution Loop
+  useEffect(() => {
+    if (isAirGapped || !autoSecondUpdateEnabled) return;
+    let active = true;
+
+    const runSecondTick = async () => {
+      let nextVer = `v4.2.${Math.floor(Date.now() / 1000) % 100000}`;
+      try {
+        const res = await fetch('/api/assf/version-tick');
+        if (res.ok) {
+          const data = await res.json();
+          if (typeof data.version === 'string' && data.version) {
+            nextVer = data.version;
+          }
+          if (data.microDelta?.trigger && data.microDelta?.response) {
+            const trigKey = String(data.microDelta.trigger).toLowerCase();
+            if (!seenPulseTitlesRef.current.has(trigKey)) {
+              seenPulseTitlesRef.current.add(trigKey);
+              engine.addDistilledKnowledge({
+                trigger: trigKey,
+                intent: 'SECOND_LIVE_EVOLUTION',
+                response: String(data.microDelta.response),
+                category: String(data.microDelta.category || 'Engineering'),
+              });
+              if (active) setKnowledgeVersion((v) => v + 1);
+            }
+          }
+        }
+      } catch {
+        // Fallback deterministically on transient network pause
+      }
+      if (!active) return;
+      engine.bumpLiveVersion(nextVer);
+      setCurrentVersion(nextVer);
+      try {
+        localStorage.setItem(STORAGE_KEYS.firmwareVersion, JSON.stringify(nextVer));
+      } catch {
+        // Ignore quota errors
+      }
+    };
+
+    const tickTimer = setInterval(runSecondTick, 1000);
+    return () => {
+      active = false;
+      clearInterval(tickTimer);
+    };
+  }, [isAirGapped, autoSecondUpdateEnabled, engine]);
 
   const logFamilyActivity = useCallback(
     (summary: string, category: 'chat' | 'gadget' | 'family' | 'engineering', overrideMember?: FamilyMemberProfile) => {
@@ -577,6 +626,9 @@ export default function App() {
           sources={livePulseSources}
           lastSyncAt={lastPulseSyncAt}
           versionTag={pulseVersionTag}
+          liveVersion={currentVersion}
+          autoSecondUpdate={autoSecondUpdateEnabled}
+          onToggleSecondUpdate={() => setAutoSecondUpdateEnabled((v) => !v)}
           nextSyncSec={nextPulseSec}
           evolvedCount={evolvedRules.length}
           isSyncing={isPulseSyncing}
@@ -613,6 +665,10 @@ export default function App() {
             }}
             onOpenInVideoStudio={(video) => {
               setIncomingVideoProject(video);
+              setActiveTab('studio');
+            }}
+            onOpenInStudioTask={(tab, prompt) => {
+              setIncomingStudioTask({ tab, prompt });
               setActiveTab('studio');
             }}
             onAiEvolved={(trigger, response, category, nextPatchVersion) => {
