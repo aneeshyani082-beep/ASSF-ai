@@ -1,5 +1,6 @@
 import {
   BuiltVideoProject,
+  VideoActorType,
   VideoAspectRatio,
   VideoCameraMotion,
   VideoColorGrade,
@@ -8,8 +9,10 @@ import {
   VideoMood,
   VideoPalette,
   VideoScene,
+  VideoTimeOfDay,
   VideoTransition,
   VideoVisualStyle,
+  VideoWeatherType,
 } from '../types/edge';
 import {
   buildRealisticSceneSvg,
@@ -67,6 +70,46 @@ export function detectColorGradeFromMood(mood: VideoMood): VideoColorGrade {
   return 'natural';
 }
 
+export function detectActorFromPrompt(text: string): VideoActorType {
+  const lower = text.toLowerCase();
+  if (/\b(rocket|starship|launch|missile|liftoff|falcon|shuttle|booster)\b/.test(lower)) return 'rocket';
+  if (/\b(astronaut|cosmonaut|spacewalk|mars landing|moon walk|lunar)\b/.test(lower)) return 'astronaut';
+  if (/\b(car|supercar|hypercar|sports car|racing|racecar|ferrari|lamborghini|porsche|tesla|ev|motorcycle|highway|drift)\b/.test(lower)) return 'car';
+  if (/\b(train|bullet train|shinkansen|subway|metro|rail|locomotive)\b/.test(lower)) return 'train';
+  if (/\b(drone|quadcopter|uav|flying car|evtol|air taxi)\b/.test(lower)) return 'drone';
+  if (/\b(airplane|aircraft|jet|fighter jet|plane|aviation|flight|boeing|airbus)\b/.test(lower)) return 'plane';
+  if (/\b(whale|dolphin|shark|marine|underwater|coral|reef|diving|submarine|ocean)\b/.test(lower)) return 'whale';
+  if (/\b(waterfall|cascade|rapids|river|rainforest|jungle)\b/.test(lower)) return 'waterfall';
+  if (/\b(runner|sprint|sprinter|athlete|marathon|jogger|fitness|sport|football|soccer)\b/.test(lower)) return 'runner';
+  if (/\b(bird|eagle|falcon|seagull|flock|meadow|forest|mountain|valley|sunrise|sunset)\b/.test(lower)) return 'birds';
+  if (/\b(robot|android|humanoid|cyborg|mech|robotics|automation)\b/.test(lower)) return 'robot';
+  if (/\b(orbit|earth|satellite|iss|planet|cosmos|galaxy|space)\b/.test(lower)) return 'earth-orbit';
+  if (/\b(earbud|watch|smartwatch|phone|smartphone|laptop|headphone|camera|shoe|perfume|bottle|product|gadget)\b/.test(lower)) return 'product-hero';
+  if (/\b(neural|quantum|chip|silicon|ai core|brain|processor|circuit|matrix|network)\b/.test(lower)) return 'neural-core';
+  return 'birds';
+}
+
+export function detectWeatherFromPrompt(text: string): VideoWeatherType {
+  const lower = text.toLowerCase();
+  if (/\b(rain|storm|monsoon|thunder|wet|drizzle|downpour)\b/.test(lower)) return 'rain';
+  if (/\b(snow|winter|blizzard|arctic|glacier|frost|ice)\b/.test(lower)) return 'snow';
+  if (/\b(fire|flame|volcano|lava|ember|sparks|rocket|launch|desert|mars)\b/.test(lower)) return 'embers';
+  if (/\b(speed|fast|race|racing|hypercar|drift|turbo|jet|bullet train|hyperloop)\b/.test(lower)) return 'speedlines';
+  if (/\b(space|galaxy|cosmos|nebula|night|moon|star|orbit|astronaut)\b/.test(lower)) return 'stars';
+  if (/\b(sunrise|sunset|golden|forest|meadow|spring|flower|sunny)\b/.test(lower)) return 'pollen';
+  return 'pollen';
+}
+
+export function detectTimeOfDayFromPrompt(text: string): VideoTimeOfDay {
+  const lower = text.toLowerCase();
+  if (/\b(sunrise|dawn|morning)\b/.test(lower)) return 'sunrise';
+  if (/\b(sunset|dusk|twilight|evening)\b/.test(lower)) return 'sunset';
+  if (/\b(golden hour|amber sky|warm horizon)\b/.test(lower)) return 'golden-hour';
+  if (/\b(night|midnight|neon|cyber|dark|cosmos|space|galaxy|moon|stars)\b/.test(lower)) return 'night';
+  if (/\b(noon|bright day|afternoon|sunny day)\b/.test(lower)) return 'day';
+  return 'golden-hour';
+}
+
 const VIDEO_PALETTES: Record<VideoPalette, [string, string, string]> = {
   cyan: ['#020617', '#083344', '#22d3ee'],
   emerald: ['#022c22', '#065f46', '#34d399'],
@@ -103,71 +146,125 @@ export function buildOfflineVideoProject(prompt: string, sourceImage?: string): 
   const aspectRatio = detectAspectRatioFromPrompt(clean);
   const mood = detectMoodFromPrompt(clean);
   const colorGrade = detectColorGradeFromMood(mood);
+  const actor = sourceImage ? ('none' as VideoActorType) : detectActorFromPrompt(clean);
+  const weather = detectWeatherFromPrompt(clean);
+  const timeOfDay = detectTimeOfDayFromPrompt(clean);
+
   const shortTopic =
     clean
       .replace(
-        /^(make|create|build|generate|produce|design|direct|animate)\s+(an?\s+)?(original\s+)?(realistic\s+)?(more\s+realistic\s+)?(ai\s+)?(short\s+)?(cinematic\s+)?(video|reel|promo|explainer|clip|film)?\s*(about|on|for|of|from)?\s*/i,
+        /^(make|create|build|generate|produce|design|direct|animate)\s+(an?\s+)?(original\s+)?(realistic\s+)?(more\s+realistic\s+)?(advanced\s+)?(ai\s+)?(short\s+)?(cinematic\s+)?(video|reel|promo|explainer|clip|film|animation)?\s*(about|on|for|of|from)?\s*/i,
         ''
       )
       .trim()
       .slice(0, 48) || 'Original AI Vision';
 
   const titleCase = shortTopic.charAt(0).toUpperCase() + shortTopic.slice(1);
-  const visualPool: VideoVisualStyle[] = ['cosmos', 'aurora', 'neural', 'cityscape', 'rocket'];
-  const camPool: VideoCameraMotion[] = ['zoom-in', 'pan-right', 'ken-burns', 'zoom-out', 'pan-left'];
-  const palPool: VideoPalette[] = ['amber', 'cyan', 'violet', 'emerald', 'gold'];
+  const styleByActor: Record<VideoActorType, VideoVisualStyle> = {
+    auto: 'aurora',
+    car: 'cityscape',
+    rocket: 'rocket',
+    astronaut: 'cosmos',
+    plane: 'aurora',
+    drone: 'cityscape',
+    whale: 'wave',
+    runner: 'particles',
+    birds: 'aurora',
+    robot: 'neural',
+    'earth-orbit': 'orbits',
+    'product-hero': 'bars',
+    'neural-core': 'neural',
+    waterfall: 'wave',
+    train: 'cityscape',
+    none: 'aurora',
+  };
+  const baseStyle = styleByActor[actor] || 'aurora';
+  const palPool: VideoPalette[] =
+    timeOfDay === 'night'
+      ? ['cyan', 'violet', 'rose', 'amber']
+      : timeOfDay === 'sunrise' || timeOfDay === 'sunset' || timeOfDay === 'golden-hour'
+      ? ['amber', 'gold', 'rose', 'cyan']
+      : ['emerald', 'cyan', 'amber', 'violet'];
 
   const scenes: VideoScene[] = [
     {
-      title: 'Scene 01 · Establishing Shot',
+      title: 'Scene 01 · Establishing',
       headline: titleCase,
-      caption: 'Photorealistic atmospheric lighting with smooth Steadicam depth parallax.',
-      metricBadge: 'CINEMA 4K',
-      voiceover: `Welcome to ${titleCase}. Experience a vivid, lifelike visual story crafted by ASSF AI.`,
-      subtitle: `${titleCase} — Cinematic opening`,
+      caption: `Wide atmospheric view: ${clean.slice(0, 72)}`,
+      metricBadge: 'SCENE I',
+      voiceover: `${titleCase}. Opening wide shot capturing depth, atmosphere, and motion.`,
+      subtitle: `${titleCase} — Wide establishing shot`,
       durationSec: 4,
       palette: palPool[0],
-      visualStyle: visualPool[0],
-      cameraMotion: camPool[0],
+      visualStyle: baseStyle,
+      cameraMotion: 'zoom-in',
+      motionIntensity: 1.05,
+      parallaxDepth: 1.2,
+      animatedSubject: actor,
+      weatherFx: weather,
+      timeOfDay,
+      transition: 'dissolve',
+      transitionSec: 0.55,
       sceneArtworkSvg: sourceImage ? undefined : buildProceduralSceneArtworkSvg(clean, 0, palPool[0]),
     },
     {
-      title: 'Scene 02 · Atmosphere & Motion',
-      headline: 'Living Depth & Detail',
-      caption: clean.slice(0, 84) + (clean.length > 84 ? '...' : ''),
-      metricBadge: 'SCENE II',
-      voiceover: `Look closer at every light ray, reflection, and texture bringing ${clean.slice(0, 90)} to life.`,
-      subtitle: clean.slice(0, 62),
+      title: 'Scene 02 · Action Motion',
+      headline: 'Forward Momentum',
+      caption: `Dynamic tracking shot following ${titleCase.slice(0, 44)} in real time.`,
+      metricBadge: 'TRACKING',
+      voiceover: `Tracking every detail in motion as ${titleCase} accelerates through the scene.`,
+      subtitle: `Dynamic tracking of ${titleCase.slice(0, 38)}`,
       durationSec: 4,
       palette: palPool[1],
-      visualStyle: visualPool[1],
-      cameraMotion: camPool[1],
+      visualStyle: baseStyle,
+      cameraMotion: 'pan-right',
+      motionIntensity: 1.2,
+      parallaxDepth: 1.35,
+      animatedSubject: actor,
+      weatherFx: weather,
+      timeOfDay,
+      transition: 'slide-left',
+      transitionSec: 0.5,
       sceneArtworkSvg: sourceImage ? undefined : buildProceduralSceneArtworkSvg(clean, 1, palPool[1]),
     },
     {
-      title: 'Scene 03 · Dynamic Perspective',
-      headline: 'Cinematic Progression',
-      caption: 'Volumetric god-rays, natural camera motion, and orchestral film score.',
-      metricBadge: 'FILM GRADE',
-      voiceover: 'Smooth camera kinematics and ambient reflections craft an immersive real-world atmosphere.',
-      subtitle: 'Volumetric lighting & synchronized audio score',
+      title: 'Scene 03 · Peak Climax',
+      headline: 'Peak Intensity',
+      caption: 'Multi-plane parallax sweep with volumetric rays and living physics.',
+      metricBadge: 'CLIMAX',
+      voiceover: 'Light, atmosphere, and kinetic energy converge at peak intensity.',
+      subtitle: 'Volumetric light & peak kinetic action',
       durationSec: 4,
       palette: palPool[2],
-      visualStyle: visualPool[2],
-      cameraMotion: camPool[2],
+      visualStyle: baseStyle,
+      cameraMotion: 'ken-burns',
+      motionIntensity: 1.35,
+      parallaxDepth: 1.45,
+      animatedSubject: actor,
+      weatherFx: actor === 'car' || actor === 'train' || actor === 'plane' ? 'speedlines' : weather,
+      timeOfDay,
+      transition: 'zoom-blur',
+      transitionSec: 0.45,
       sceneArtworkSvg: sourceImage ? undefined : buildProceduralSceneArtworkSvg(clean, 2, palPool[2]),
     },
     {
-      title: 'Scene 04 · Golden Finale',
-      headline: 'Final Horizon',
-      caption: 'Save realistic .WebM HD film to Gallery or extend with new AI scenes.',
-      metricBadge: 'EXPORT HD',
-      voiceover: `Your realistic AI film on ${titleCase} is ready to save to your gallery or extend anytime.`,
-      subtitle: `${titleCase} · Ready to download or extend`,
+      title: 'Scene 04 · Finale Horizon',
+      headline: `${titleCase.split(' ').slice(0, 3).join(' ')} · Finale`,
+      caption: 'Sweeping pull-back reveal across glowing horizon light.',
+      metricBadge: 'FINALE',
+      voiceover: `Closing on the glowing horizon of ${titleCase}.`,
+      subtitle: `${titleCase} — Closing horizon shot`,
       durationSec: 4,
       palette: palPool[3],
-      visualStyle: visualPool[4],
-      cameraMotion: camPool[3],
+      visualStyle: baseStyle,
+      cameraMotion: 'zoom-out',
+      motionIntensity: 1.0,
+      parallaxDepth: 1.15,
+      animatedSubject: actor,
+      weatherFx: weather,
+      timeOfDay: timeOfDay === 'sunrise' ? 'golden-hour' : timeOfDay,
+      transition: 'fade-black',
+      transitionSec: 0.65,
       sceneArtworkSvg: sourceImage ? undefined : buildProceduralSceneArtworkSvg(clean, 3, palPool[3]),
     },
   ];
@@ -178,7 +275,9 @@ export function buildOfflineVideoProject(prompt: string, sourceImage?: string): 
     mood,
     colorGrade,
     hudMode: 'cinema',
-    directorNotes: `Realistic multi-plane ${mood} cinema film with volumetric lighting for "${titleCase}".`,
+    fps: 30,
+    musicVolume: 0.7,
+    directorNotes: `Multi-plane ${mood} animation starring ${actor} at ${timeOfDay} with ${weather} physics.`,
     ...(sourceImage ? { sourceImage } : {}),
     scenes,
   };
@@ -190,33 +289,50 @@ export function buildExtendedOfflineScenes(
   extraPrompt?: string
 ): VideoScene[] {
   const focus = extraPrompt?.trim() || projectTitle;
+  const actor = detectActorFromPrompt(focus);
+  const weather = detectWeatherFromPrompt(focus);
+  const timeOfDay = detectTimeOfDayFromPrompt(focus);
   const n1 = existingCount + 1;
   const n2 = existingCount + 2;
   return [
     {
       title: `Scene 0${n1} · Next Chapter`,
-      headline: 'New Perspective',
-      caption: `Continuing ${focus.slice(0, 64)} with shifting twilight lighting.`,
-      metricBadge: 'EXTENDED',
-      voiceover: `Continuing the visual story of ${focus}, stepping deeper into the scene.`,
+      headline: 'Evolving Horizon',
+      caption: `Continuing ${focus.slice(0, 64)} with shifting atmospheric light.`,
+      metricBadge: 'CHAPTER II',
+      voiceover: `Continuing the visual journey of ${focus}, stepping deeper into motion.`,
       subtitle: `Chapter ${n1}: ${focus.slice(0, 48)}`,
       durationSec: 4,
       palette: 'rose',
       visualStyle: 'aurora',
       cameraMotion: 'pan-left',
+      motionIntensity: 1.15,
+      parallaxDepth: 1.25,
+      animatedSubject: actor,
+      weatherFx: weather,
+      timeOfDay,
+      transition: 'dissolve',
+      transitionSec: 0.55,
       sceneArtworkSvg: buildProceduralSceneArtworkSvg(focus, n1, 'rose'),
     },
     {
       title: `Scene 0${n2} · Closing Shot`,
       headline: 'Enduring Vision',
-      caption: 'Mastered with optical grain, bokeh depth, and orchestral finale.',
+      caption: 'Sweeping finale across twilight sky and orchestral resolution.',
       metricBadge: 'FINALE',
-      voiceover: `Thank you for watching ${projectTitle}.`,
+      voiceover: `${projectTitle} — closing scene.`,
       subtitle: `${projectTitle} · Closing sequence`,
       durationSec: 4,
       palette: 'gold',
       visualStyle: 'cosmos',
       cameraMotion: 'zoom-out',
+      motionIntensity: 1.0,
+      parallaxDepth: 1.1,
+      animatedSubject: actor,
+      weatherFx: weather,
+      timeOfDay: 'sunset',
+      transition: 'fade-black',
+      transitionSec: 0.65,
       sceneArtworkSvg: buildProceduralSceneArtworkSvg(focus, n2, 'gold'),
     },
   ];
@@ -415,7 +531,888 @@ function drawCoverWithCameraMotion(
   ctx.restore();
 }
 
-// Living atmospheric physics simulation per topic/visual style (clouds, god-rays, water caustics, rain/traffic, dust)
+// Layer A: Time-of-Day Celestial Sky Dome & Horizon Rays
+function drawTimeOfDaySky(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  timeOfDay: VideoTimeOfDay,
+  bgA: string,
+  bgB: string,
+  accent: string,
+  elapsedSec: number,
+  t: number,
+  parallaxX: number
+) {
+  const sky = ctx.createLinearGradient(0, 0, 0, h);
+  if (timeOfDay === 'sunrise') {
+    sky.addColorStop(0, '#0f172a');
+    sky.addColorStop(0.45, '#4338ca');
+    sky.addColorStop(0.75, '#ea580c');
+    sky.addColorStop(1, '#1e1b4b');
+  } else if (timeOfDay === 'sunset') {
+    sky.addColorStop(0, '#090d16');
+    sky.addColorStop(0.42, '#581c87');
+    sky.addColorStop(0.76, '#dc2626');
+    sky.addColorStop(1, '#020617');
+  } else if (timeOfDay === 'golden-hour') {
+    sky.addColorStop(0, '#1e1b4b');
+    sky.addColorStop(0.5, '#7c2d12');
+    sky.addColorStop(0.8, '#d97706');
+    sky.addColorStop(1, '#0f172a');
+  } else if (timeOfDay === 'day') {
+    sky.addColorStop(0, '#0c4a6e');
+    sky.addColorStop(0.55, '#0284c7');
+    sky.addColorStop(1, '#0f172a');
+  } else if (timeOfDay === 'night') {
+    sky.addColorStop(0, '#01030a');
+    sky.addColorStop(0.6, '#0b1120');
+    sky.addColorStop(1, '#020617');
+  } else {
+    sky.addColorStop(0, bgA);
+    sky.addColorStop(0.58, bgB);
+    sky.addColorStop(1, '#020617');
+  }
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h);
+
+  // Moving celestial body (Rising sun, Setting sun, or Moonlight glow)
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  const sunX = w * 0.65 - parallaxX * 0.25;
+  const sunY =
+    timeOfDay === 'sunrise'
+      ? h * (0.48 - t * 0.14)
+      : timeOfDay === 'sunset'
+      ? h * (0.34 + t * 0.14)
+      : timeOfDay === 'night'
+      ? h * 0.22
+      : h * 0.31;
+  const orbCol = timeOfDay === 'night' ? '#bae6fd' : '#fffbeb';
+  const halo = ctx.createRadialGradient(sunX, sunY, 6, sunX, sunY, w * 0.48);
+  halo.addColorStop(0, orbCol);
+  halo.addColorStop(0.18, timeOfDay === 'night' ? '#38bdf8' : '#fde047');
+  halo.addColorStop(0.5, accent);
+  halo.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.globalAlpha = timeOfDay === 'night' ? 0.24 : 0.42;
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, w, h);
+
+  // Twinkling night sky stars when night
+  if (timeOfDay === 'night') {
+    for (let i = 0; i < 42; i++) {
+      const sx = ((i * 199 + parallaxX * 0.15) % w + w) % w;
+      const sy = ((i * 89) % (h * 0.65));
+      ctx.globalAlpha = 0.2 + 0.55 * Math.abs(Math.sin(elapsedSec * 1.9 + i));
+      ctx.fillStyle = i % 5 === 0 ? '#bae6fd' : '#ffffff';
+      ctx.fillRect(sx, sy, 1.5, 1.5);
+    }
+  }
+  ctx.restore();
+}
+
+// Layer D: 14 Real-Time Articulated Canvas Physics Actor Rigs (runs smoothly at 30/60 FPS)
+function drawArticulatedActorRig(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  actor: VideoActorType,
+  accent: string,
+  elapsedSec: number,
+  t: number,
+  motionIntensity: number,
+  parallaxX: number
+) {
+  if (actor === 'none') return;
+  const scale = w / 960;
+  const amp = Math.max(0.4, Math.min(2.0, motionIntensity));
+
+  ctx.save();
+
+  if (actor === 'car') {
+    // High-speed aerodynamic sports car racing forward along wet road with spinning alloy wheels & headlight beams
+    const roadY = h * 0.78;
+    const bounce = Math.sin(elapsedSec * 16 * amp) * 1.6 * scale;
+    const carX = w * (0.24 + t * 0.44) - parallaxX * 0.35;
+
+    // Animated rushing road reflections & lane stripes
+    ctx.save();
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
+    ctx.lineWidth = 3 * scale;
+    for (let i = 0; i < 7; i++) {
+      const lx = (((i * 210 - elapsedSec * 560 * amp) % (w + 220)) + (w + 220)) % (w + 220) - 110;
+      ctx.beginPath();
+      ctx.moveTo(lx, roadY + 26 * scale);
+      ctx.lineTo(lx + 75 * scale, roadY + 26 * scale);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(carX, roadY + bounce);
+    ctx.scale(scale * 1.05, scale * 1.05);
+
+    // Ground shadow + wet mirror glow
+    ctx.fillStyle = 'rgba(0,0,0,0.68)';
+    ctx.beginPath();
+    ctx.ellipse(0, 22, 138, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Volumetric LED Headlight cones
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const beam = ctx.createLinearGradient(118, -10, 420, 20);
+    beam.addColorStop(0, 'rgba(224, 242, 254, 0.72)');
+    beam.addColorStop(0.5, 'rgba(56, 189, 248, 0.24)');
+    beam.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = beam;
+    ctx.beginPath();
+    ctx.moveTo(116, -8);
+    ctx.lineTo(420, -32);
+    ctx.lineTo(420, 32);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Taillight neon speed trail
+    const tailGrad = ctx.createLinearGradient(-122, -12, -290, -12);
+    tailGrad.addColorStop(0, '#fb7185');
+    tailGrad.addColorStop(1, 'rgba(251, 113, 133, 0)');
+    ctx.strokeStyle = tailGrad;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(-122, -12);
+    ctx.lineTo(-290, -10);
+    ctx.stroke();
+
+    // Supercar sculpted chassis
+    const bodyGrad = ctx.createLinearGradient(-125, -45, 125, 15);
+    bodyGrad.addColorStop(0, '#0f172a');
+    bodyGrad.addColorStop(0.45, accent);
+    bodyGrad.addColorStop(1, '#1e293b');
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.moveTo(-124, 6);
+    ctx.lineTo(-116, -20);
+    ctx.lineTo(-56, -24);
+    ctx.lineTo(-14, -46);
+    ctx.lineTo(48, -42);
+    ctx.lineTo(118, -12);
+    ctx.lineTo(126, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Tinted glass cockpit canopy
+    ctx.fillStyle = '#020617';
+    ctx.beginPath();
+    ctx.moveTo(-42, -23);
+    ctx.lineTo(-10, -42);
+    ctx.lineTo(40, -38);
+    ctx.lineTo(66, -20);
+    ctx.closePath();
+    ctx.fill();
+
+    // Spinning alloy wheels
+    [-74, 74].forEach((wx) => {
+      ctx.save();
+      ctx.translate(wx, 10);
+      ctx.fillStyle = '#09090b';
+      ctx.beginPath();
+      ctx.arc(0, 0, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.rotate(elapsedSec * 20 * amp);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      for (let sp = 0; sp < 5; sp++) {
+        ctx.rotate((Math.PI * 2) / 5);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(16, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
+    });
+    ctx.restore();
+  } else if (actor === 'rocket') {
+    // Ascending multi-stage launch vehicle with pulsing Mach diamonds exhaust & expanding smoke clouds
+    const rx = w * 0.56 - parallaxX * 0.2;
+    const ry = h * (0.64 - t * 0.34) + Math.sin(elapsedSec * 28) * 1.4 * scale;
+
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.scale(scale, scale);
+
+    // Volumetric engine ignition glow
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const flameLen = (115 + Math.sin(elapsedSec * 36) * 24) * amp;
+    const plGrad = ctx.createLinearGradient(0, 62, 0, 62 + flameLen);
+    plGrad.addColorStop(0, '#ffffff');
+    plGrad.addColorStop(0.25, '#fde047');
+    plGrad.addColorStop(0.65, '#f97316');
+    plGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+    ctx.fillStyle = plGrad;
+    ctx.beginPath();
+    ctx.moveTo(-16, 62);
+    ctx.quadraticCurveTo(0, 62 + flameLen * 1.1, 16, 62);
+    ctx.fill();
+
+    // Expanding billowing smoke puffs
+    for (let s = 0; s < 8; s++) {
+      const sy = 90 + ((elapsedSec * 90 + s * 22) % 160);
+      const spread = (s % 2 === 0 ? -1 : 1) * (sy - 80) * 0.42;
+      const rad = 18 + (sy - 80) * 0.25;
+      ctx.globalAlpha = Math.max(0, 0.32 - (sy - 90) / 520);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(spread, sy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Sleek stainless hull + fins
+    const hull = ctx.createLinearGradient(-22, -80, 22, 60);
+    hull.addColorStop(0, '#f8fafc');
+    hull.addColorStop(0.55, '#cbd5e1');
+    hull.addColorStop(1, '#334155');
+    ctx.fillStyle = hull;
+    ctx.beginPath();
+    ctx.moveTo(0, -108);
+    ctx.quadraticCurveTo(22, -60, 20, 56);
+    ctx.lineTo(-20, 56);
+    ctx.quadraticCurveTo(-22, -60, 0, -108);
+    ctx.fill();
+    // Delta fins
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.moveTo(-20, 18);
+    ctx.lineTo(-38, 64);
+    ctx.lineTo(-18, 56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(20, 18);
+    ctx.lineTo(38, 64);
+    ctx.lineTo(18, 56);
+    ctx.closePath();
+    ctx.fill();
+    // Glowing telemetry porthole
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(0, -32, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (actor === 'astronaut') {
+    // Articulated spacesuit walking gait in low gravity across horizon with visor glint
+    const ax = w * (0.34 + t * 0.18) - parallaxX * 0.4;
+    const stride = elapsedSec * 3.2 * amp;
+    const bounce = Math.abs(Math.sin(stride)) * 10 * scale;
+    const ay = h * 0.68 - bounce;
+
+    ctx.save();
+    ctx.translate(ax, ay);
+    ctx.scale(scale * 1.1, scale * 1.1);
+
+    // Low-gravity surface shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.beginPath();
+    ctx.ellipse(0, 74 + bounce / scale, 36, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Articulated legs
+    const legA = Math.sin(stride) * 0.42;
+    const legB = -legA;
+    [legA, legB].forEach((ang, idx) => {
+      ctx.save();
+      ctx.translate(idx === 0 ? -7 : 7, 26);
+      ctx.rotate(ang);
+      ctx.strokeStyle = idx === 0 ? '#cbd5e1' : '#f1f5f9';
+      ctx.lineWidth = 11;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, 40);
+      ctx.stroke();
+      ctx.restore();
+    });
+
+    // PLSS Backpack & Torso
+    ctx.fillStyle = '#94a3b8';
+    ctx.beginPath();
+    ctx.roundRect(-24, -22, 16, 44, 6);
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.roundRect(-14, -26, 30, 52, 10);
+    ctx.fill();
+    ctx.fillStyle = accent;
+    ctx.fillRect(-10, -8, 22, 4);
+
+    // Helmet & Gold reflective visor
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(2, -42, 18, 0, Math.PI * 2);
+    ctx.fill();
+    const visor = ctx.createLinearGradient(-4, -52, 16, -34);
+    visor.addColorStop(0, '#fde047');
+    visor.addColorStop(0.5, '#d97706');
+    visor.addColorStop(1, '#451a03');
+    ctx.fillStyle = visor;
+    ctx.beginPath();
+    ctx.ellipse(6, -42, 12, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Arm swing
+    ctx.save();
+    ctx.translate(2, -16);
+    ctx.rotate(-legA * 0.9);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(14, 26);
+    ctx.stroke();
+    ctx.restore();
+    ctx.restore();
+  } else if (actor === 'plane' || actor === 'drone') {
+    // Banked jet / cinema quad-drone flying through sky with spinning rotors / contrails
+    const fx = w * (0.2 + t * 0.58);
+    const fy = h * (0.34 - Math.sin(t * Math.PI) * 0.08) + Math.sin(elapsedSec * 2.2) * 8 * scale;
+    const bank = Math.sin(elapsedSec * 1.5) * 0.09;
+
+    ctx.save();
+    ctx.translate(fx, fy);
+    ctx.rotate(bank);
+    ctx.scale(scale, scale);
+
+    // Trailing crisp contrails
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const ct = ctx.createLinearGradient(-40, 0, -280, 12);
+    ct.addColorStop(0, 'rgba(255,255,255,0.65)');
+    ct.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.strokeStyle = ct;
+    ctx.lineWidth = actor === 'plane' ? 4 : 2;
+    ctx.beginPath();
+    ctx.moveTo(-30, -8);
+    ctx.lineTo(-280, -4);
+    ctx.moveTo(-30, 8);
+    ctx.lineTo(-280, 12);
+    ctx.stroke();
+    ctx.restore();
+
+    if (actor === 'drone') {
+      // Quadcopter chassis + 4 high-RPM motion-blur rotor discs + gimbal camera
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-54, -18);
+      ctx.lineTo(54, 18);
+      ctx.moveTo(-54, 18);
+      ctx.lineTo(54, -18);
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-24, -10, 48, 20, 8);
+      ctx.fill();
+      ctx.stroke();
+      // Gimbal LED lens
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(8, 12, 6, 0, Math.PI * 2);
+      ctx.fill();
+      // Spinning blurred rotor discs
+      [[-54, -18], [54, -18], [-54, 18], [54, 18]].forEach(([rx, ry]) => {
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(rx, ry - 4, 24, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    } else {
+      // Swept supersonic aircraft
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(86, 0);
+      ctx.lineTo(18, -10);
+      ctx.lineTo(-42, -52);
+      ctx.lineTo(-54, -52);
+      ctx.lineTo(-34, -8);
+      ctx.lineTo(-76, -24);
+      ctx.lineTo(-84, -8);
+      ctx.lineTo(-68, 0);
+      ctx.lineTo(-84, 8);
+      ctx.lineTo(-76, 24);
+      ctx.lineTo(-34, 8);
+      ctx.lineTo(-54, 52);
+      ctx.lineTo(-42, 52);
+      ctx.lineTo(18, 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.ellipse(34, 0, 16, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Pulsing nav strobe
+    if (Math.sin(elapsedSec * 6) > 0.65) {
+      ctx.fillStyle = '#fb7185';
+      ctx.beginPath();
+      ctx.arc(-10, 0, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (actor === 'whale') {
+    // Articulated undulating whale swimming beneath animated ocean crests & crepuscular water rays
+    const wx = w * (0.28 + t * 0.42);
+    const wy = h * 0.56 + Math.sin(elapsedSec * 1.4) * 18 * scale;
+    const fluke = Math.sin(elapsedSec * 3.1 * amp) * 14;
+
+    ctx.save();
+    ctx.translate(wx, wy);
+    ctx.scale(scale * 1.15, scale * 1.15);
+
+    // Underwater rising bubbles
+    ctx.save();
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.55)';
+    for (let b = 0; b < 8; b++) {
+      const bx = 35 + ((b * 17) % 60);
+      const by = -((elapsedSec * 42 + b * 24) % 130);
+      ctx.beginPath();
+      ctx.arc(bx, by, 2 + (b % 3), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const wGrad = ctx.createLinearGradient(-110, -25, 95, 25);
+    wGrad.addColorStop(0, '#0c4a6e');
+    wGrad.addColorStop(0.6, '#0284c7');
+    wGrad.addColorStop(1, '#38bdf8');
+    ctx.fillStyle = wGrad;
+    ctx.beginPath();
+    ctx.moveTo(95, -4);
+    ctx.quadraticCurveTo(45, -34, -25, -18);
+    ctx.quadraticCurveTo(-75, -8, -112, fluke);
+    ctx.lineTo(-132, fluke - 18);
+    ctx.lineTo(-124, fluke + 2);
+    ctx.lineTo(-134, fluke + 22);
+    ctx.lineTo(-110, fluke + 6);
+    ctx.quadraticCurveTo(-50, 24, 25, 22);
+    ctx.quadraticCurveTo(80, 18, 95, -4);
+    ctx.fill();
+    // Flipper
+    ctx.fillStyle = '#0369a1';
+    ctx.beginPath();
+    ctx.moveTo(22, 14);
+    ctx.quadraticCurveTo(0, 42, -26, 38);
+    ctx.quadraticCurveTo(0, 22, 10, 12);
+    ctx.fill();
+    ctx.restore();
+  } else if (actor === 'runner') {
+    // Articulated human sprinter in rhythmic running stride cycle
+    const rx = w * (0.28 + t * 0.42);
+    const phase = elapsedSec * 8.5 * amp;
+    const bounce = Math.abs(Math.sin(phase)) * 8 * scale;
+    const ry = h * 0.7 - bounce;
+
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.scale(scale * 1.15, scale * 1.15);
+
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(0, 56 + bounce / scale, 26, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 7;
+
+    // Legs stride
+    [phase, phase + Math.PI].forEach((p, idx) => {
+      const hipAng = Math.sin(p) * 0.68;
+      const kneeX = Math.sin(hipAng) * 24;
+      const kneeY = Math.cos(hipAng) * 24;
+      const footAng = hipAng - Math.max(0, -Math.cos(p)) * 0.85;
+      ctx.strokeStyle = idx === 0 ? '#f8fafc' : '#94a3b8';
+      ctx.beginPath();
+      ctx.moveTo(0, 12);
+      ctx.lineTo(kneeX, 12 + kneeY);
+      ctx.lineTo(kneeX + Math.sin(footAng) * 22, 12 + kneeY + Math.cos(footAng) * 22);
+      ctx.stroke();
+    });
+
+    // Forward-leaning torso & head
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(0, 12);
+    ctx.lineTo(10, -24);
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(14, -37, 10, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Swinging arm
+    const armAng = -Math.sin(phase) * 0.72;
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(8, -20);
+    ctx.lineTo(8 + Math.sin(armAng) * 22, -20 + Math.cos(armAng) * 20);
+    ctx.stroke();
+    ctx.restore();
+  } else if (actor === 'birds') {
+    // Soaring flock of V-winged birds with realistic phase-offset wingbeats
+    ctx.save();
+    for (let b = 0; b < 6; b++) {
+      const bx = ((w * (0.18 + t * 0.56) - b * 48 * scale + Math.sin(b * 2) * 22 * scale) % (w + 160));
+      const by = h * (0.24 + (b % 3) * 0.06) + Math.sin(elapsedSec * 1.8 + b) * 14 * scale;
+      const flap = Math.sin(elapsedSec * 6.2 * amp + b * 0.9) * 11 * scale;
+      const bs = (1.15 - b * 0.1) * scale;
+
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.82)';
+      ctx.lineWidth = 2.6 * bs;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bx - 18 * bs, by - flap);
+      ctx.quadraticCurveTo(bx - 8 * bs, by - flap * 0.4 - 4 * bs, bx, by);
+      ctx.quadraticCurveTo(bx + 8 * bs, by - flap * 0.4 - 4 * bs, bx + 18 * bs, by - flap);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (actor === 'robot') {
+    // Sleek AI android silhouette with scanning optical visor & orbiting telemetry ring
+    const cx = w * 0.66 - parallaxX * 0.3;
+    const cy = h * 0.56 + Math.sin(elapsedSec * 1.8) * 6 * scale;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+
+    // Robotic torso & shoulders
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-48, -10, 96, 115, 22);
+    ctx.fill();
+    ctx.stroke();
+
+    // Pulsing chest arc core
+    ctx.fillStyle = accent;
+    ctx.globalAlpha = 0.55 + 0.35 * Math.sin(elapsedSec * 4);
+    ctx.beginPath();
+    ctx.arc(0, 28, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Articulated head & horizontal scanning visor
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.roundRect(-24, -74, 48, 54, 18);
+    ctx.fill();
+    ctx.strokeStyle = '#94a3b8';
+    ctx.stroke();
+
+    const scanX = Math.sin(elapsedSec * 3.4) * 10;
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(-16, -52, 32, 6);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(scanX, -49, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Holographic rotating telemetry halo
+    ctx.save();
+    ctx.rotate(elapsedSec * 0.8);
+    ctx.strokeStyle = accent;
+    ctx.setLineDash([8, 6]);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 28, 72, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    ctx.restore();
+  } else if (actor === 'earth-orbit') {
+    // Rotating space station / satellite gliding across curved luminous planetary limb
+    const satX = w * (0.25 + t * 0.5);
+    const satY = h * (0.38 - Math.sin(t * Math.PI) * 0.08);
+    ctx.save();
+    ctx.translate(satX, satY);
+    ctx.rotate(-0.18 + Math.sin(elapsedSec * 0.5) * 0.05);
+    ctx.scale(scale, scale);
+
+    // Solar wings
+    ctx.fillStyle = '#0369a1';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(-105, -22, 68, 44);
+    ctx.strokeRect(-105, -22, 68, 44);
+    ctx.fillRect(37, -22, 68, 44);
+    ctx.strokeRect(37, -22, 68, 44);
+    // Main silver truss
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(-37, -7, 74, 14);
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(0, 0, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (actor === 'product-hero') {
+    // Levitating flagship hardware reveal on illuminated studio plinth with reactive soundwaves
+    const px = w * 0.62;
+    const py = h * 0.48 + Math.sin(elapsedSec * 2.2) * 9 * scale;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(scale, scale);
+
+    // Reactive orbital soundwave rings
+    for (let r = 0; r < 3; r++) {
+      const pulse = ((elapsedSec * 0.9 + r * 0.33) % 1);
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = (1 - pulse) * 0.48;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 72 + pulse * 95, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Sweeping specular rim highlight across chassis
+    const devGrad = ctx.createLinearGradient(-56, -82, 56, 82);
+    const sweep = 0.5 + 0.4 * Math.sin(elapsedSec * 1.6);
+    devGrad.addColorStop(0, '#0f172a');
+    devGrad.addColorStop(sweep, '#e2e8f0');
+    devGrad.addColorStop(1, '#09090b');
+    ctx.fillStyle = devGrad;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(-54, -82, 108, 164, 24);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(0, -14, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (actor === 'neural-core') {
+    // True 3D projected rotating spherical neural lattice with firing synapse pulses
+    const cx = w * 0.64;
+    const cy = h * 0.48;
+    const R = 128 * scale;
+    const rotY = elapsedSec * 0.65 * amp;
+    const rotX = elapsedSec * 0.32 * amp;
+
+    ctx.save();
+    const pts: Array<{ x: number; y: number; z: number }> = [];
+    for (let i = 0; i < 18; i++) {
+      const phi = Math.acos(1 - (2 * (i + 0.5)) / 18);
+      const theta = Math.PI * (1 + Math.sqrt(5)) * i + rotY;
+      const x0 = Math.cos(theta) * Math.sin(phi);
+      const y0 = Math.cos(phi);
+      const z0 = Math.sin(theta) * Math.sin(phi);
+      const y1 = y0 * Math.cos(rotX) - z0 * Math.sin(rotX);
+      const z1 = y0 * Math.sin(rotX) + z0 * Math.cos(rotX);
+      const persp = 1.8 / (2.4 - z1);
+      pts.push({ x: cx + x0 * R * persp, y: cy + y1 * R * persp, z: z1 });
+    }
+    ctx.strokeStyle = accent;
+    for (let i = 0; i < pts.length; i++) {
+      for (let j = i + 1; j < pts.length; j++) {
+        const dx = pts[i].x - pts[j].x;
+        const dy = pts[i].y - pts[j].y;
+        if (dx * dx + dy * dy < R * R * 0.85) {
+          ctx.globalAlpha = 0.25 + ((pts[i].z + 1) * 0.2);
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(pts[i].x, pts[i].y);
+          ctx.lineTo(pts[j].x, pts[j].y);
+          ctx.stroke();
+        }
+      }
+    }
+    pts.forEach((p, idx) => {
+      const pulse = 0.45 + 0.55 * Math.abs(Math.sin(elapsedSec * 3.5 + idx));
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = idx % 3 === 0 ? '#ffffff' : accent;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, (3.2 + p.z * 1.4) * scale, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.restore();
+  } else if (actor === 'waterfall') {
+    // Continuous cascading white-water foam ribbons + rising mist at base plunge pool
+    const fx = w * 0.54;
+    const topY = h * 0.34;
+    const botY = h * 0.78;
+    const colW = 140 * scale;
+
+    ctx.save();
+    const cliff = ctx.createLinearGradient(0, topY, 0, botY);
+    cliff.addColorStop(0, 'rgba(186, 230, 253, 0.72)');
+    cliff.addColorStop(1, 'rgba(224, 242, 254, 0.92)');
+    ctx.fillStyle = cliff;
+    ctx.fillRect(fx - colW / 2, topY, colW, botY - topY);
+
+    ctx.strokeStyle = '#ffffff';
+    for (let s = 0; s < 14; s++) {
+      const sx = fx - colW * 0.45 + (s / 13) * colW * 0.9;
+      const offset = ((elapsedSec * 230 * amp + s * 37) % (botY - topY));
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 2.5 * scale;
+      ctx.beginPath();
+      ctx.moveTo(sx, topY + offset);
+      ctx.lineTo(sx, Math.min(botY, topY + offset + 38 * scale));
+      ctx.stroke();
+    }
+
+    // Plunge pool splash mist puffs
+    for (let m = 0; m < 6; m++) {
+      const mx = fx - 70 * scale + m * 28 * scale + Math.sin(elapsedSec * 3 + m) * 8;
+      const my = botY + Math.cos(elapsedSec * 4 + m) * 6;
+      ctx.globalAlpha = 0.28;
+      ctx.fillStyle = '#f0f9ff';
+      ctx.beginPath();
+      ctx.arc(mx, my, (24 + (m % 3) * 8) * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (actor === 'train') {
+    // High-speed streamlined bullet train rushing along elevated viaduct with illuminated window band
+    const railY = h * 0.7;
+    const tx = w * (0.15 + t * 0.65);
+
+    ctx.save();
+    // Elevated viaduct deck & passing catenary poles
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, railY + 12 * scale, w, 16 * scale);
+    for (let p = 0; p < 6; p++) {
+      const px = (((p * 260 - elapsedSec * 460 * amp) % (w + 260)) + (w + 260)) % (w + 260) - 130;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+      ctx.lineWidth = 3 * scale;
+      ctx.beginPath();
+      ctx.moveTo(px, railY - 70 * scale);
+      ctx.lineTo(px, railY + 12 * scale);
+      ctx.stroke();
+    }
+
+    // Streamlined Shinkansen nose + glowing carriages
+    ctx.translate(tx, railY);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(-260, -28);
+    ctx.lineTo(85, -28);
+    ctx.quadraticCurveTo(155, -26, 178, 8);
+    ctx.lineTo(-260, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = accent;
+    ctx.fillRect(-260, -8, 415, 5);
+    ctx.fillStyle = '#0f172a';
+    for (let wIdx = 0; wIdx < 11; wIdx++) {
+      ctx.fillRect(-245 + wIdx * 29, -21, 19, 8);
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+// Layer E: Dynamic Weather & Environmental Physics Particles
+function drawWeatherParticles(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  weather: VideoWeatherType,
+  accent: string,
+  elapsedSec: number,
+  amp: number
+) {
+  if (!weather || weather === 'none') return;
+  ctx.save();
+
+  if (weather === 'rain') {
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.42)';
+    ctx.lineWidth = 1.3;
+    for (let i = 0; i < 65; i++) {
+      const rx = ((i * 157 + elapsedSec * 220) % (w + 120)) - 60;
+      const ry = ((i * 113 + elapsedSec * 980 * amp) % (h + 60)) - 30;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 9, ry + 26);
+      ctx.stroke();
+    }
+  } else if (weather === 'snow') {
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+    for (let i = 0; i < 45; i++) {
+      const sx = ((i * 179 + Math.sin(elapsedSec * 1.4 + i) * 28) % w + w) % w;
+      const sy = ((i * 97 + elapsedSec * (55 + (i % 4) * 18) * amp) % h);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.5 + (i % 3) * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (weather === 'embers') {
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < 32; i++) {
+      const ex = ((i * 193 + Math.sin(elapsedSec * 2.2 + i) * 32) % w + w) % w;
+      const ey = h - ((elapsedSec * (90 + (i % 4) * 35) + i * 63) % h);
+      ctx.globalAlpha = 0.4 + 0.5 * Math.abs(Math.sin(elapsedSec * 4 + i));
+      ctx.fillStyle = i % 2 === 0 ? '#fb923c' : '#fde047';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 1.5 + (i % 3) * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (weather === 'speedlines') {
+    ctx.globalCompositeOperation = 'screen';
+    ctx.strokeStyle = accent;
+    for (let i = 0; i < 18; i++) {
+      const y = ((i * 67) % h);
+      const x = (((i * 211 - elapsedSec * 1250 * amp) % (w + 260)) + (w + 260)) % (w + 260) - 130;
+      ctx.globalAlpha = 0.14 + (i % 3) * 0.08;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 115, y);
+      ctx.stroke();
+    }
+  } else if (weather === 'stars') {
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < 40; i++) {
+      const sx = ((i * 197 + elapsedSec * (6 + (i % 4) * 5)) % (w + 30)) - 15;
+      const sy = ((i * 113) % h);
+      ctx.globalAlpha = 0.25 + 0.55 * Math.abs(Math.sin(elapsedSec * 1.9 + i));
+      ctx.fillStyle = i % 4 === 0 ? accent : '#ffffff';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 0.9 + (i % 3) * 0.65, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (weather === 'pollen') {
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < 18; i++) {
+      const px = ((i * 183 + elapsedSec * (16 + i * 3)) % (w + 60)) - 30;
+      const py = h * (0.18 + ((i * 29) % 68) / 100) + Math.sin(elapsedSec * 1.1 + i) * 14;
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(px, py, 2 + (i % 3), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+// Living atmospheric physics simulation per topic/visual style (clouds, god-rays, lens flare)
 function drawLivingAtmosphereEffects(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -428,23 +1425,19 @@ function drawLivingAtmosphereEffects(
   const lower = topicText.toLowerCase();
   const isWater =
     style === 'wave' || /\b(ocean|sea|water|beach|sunset|sunrise|lake|island|river|mountain)\b/.test(lower);
-  const isCity =
-    style === 'cityscape' || /\b(city|car|street|traffic|neon|night|tokyo|road|building|skyline)\b/.test(lower);
-  const isSpace =
-    style === 'cosmos' || style === 'rocket' || /\b(space|mars|moon|galaxy|planet|astronaut|cosmos|star)\b/.test(lower);
 
   ctx.save();
 
-  // 1. Volumetric drifting Sunbeams / God-Rays (subtle real-world light scatter)
+  // 1. Volumetric drifting Sunbeams / God-Rays
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
   for (let r = 0; r < 3; r++) {
     const rayBaseX = w * (0.58 + r * 0.1) + Math.sin(elapsedSec * 0.35 + r * 1.4) * (w * 0.04);
     const rayGrad = ctx.createLinearGradient(rayBaseX, 0, rayBaseX - w * 0.18, h * 0.85);
     rayGrad.addColorStop(0, accent);
-    rayGrad.addColorStop(0.55, 'rgba(255,255,255,0.22)');
+    rayGrad.addColorStop(0.55, 'rgba(255,255,255,0.2)');
     rayGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.globalAlpha = 0.055 + 0.025 * Math.sin(elapsedSec * 0.9 + r);
+    ctx.globalAlpha = 0.055 + 0.02 * Math.sin(elapsedSec * 0.9 + r);
     ctx.fillStyle = rayGrad;
     ctx.beginPath();
     ctx.moveTo(rayBaseX - w * 0.03, 0);
@@ -465,10 +1458,10 @@ function drawLivingAtmosphereEffects(
     const cw = w * (0.28 + (c % 2) * 0.1);
     const ch = h * 0.075;
     const mistGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, cw);
-    mistGrad.addColorStop(0, 'rgba(255,255,255,0.35)');
+    mistGrad.addColorStop(0, 'rgba(255,255,255,0.32)');
     mistGrad.addColorStop(0.55, accent);
     mistGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.globalAlpha = 0.065;
+    ctx.globalAlpha = 0.06;
     ctx.fillStyle = mistGrad;
     ctx.beginPath();
     ctx.ellipse(cx, cy, cw, ch, 0, 0, Math.PI * 2);
@@ -476,81 +1469,23 @@ function drawLivingAtmosphereEffects(
   }
   ctx.restore();
 
-  // 3. Topic-specific living physics
+  // 3. Water caustics shimmer when aquatic
   if (isWater) {
-    // Animated perspective water ripple & specular sun shimmer on lower third
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-    for (let i = 0; i < 16; i++) {
-      const depth = i / 15; // 0 = horizon, 1 = foreground
+    for (let i = 0; i < 14; i++) {
+      const depth = i / 13;
       const ry = h * (0.58 + depth * 0.36);
       const rw = w * (0.04 + depth * 0.16) * (0.7 + 0.3 * Math.sin(elapsedSec * 2.4 + i));
       const rx = w * 0.56 + Math.sin(elapsedSec * 1.4 + i * 0.9) * (16 + depth * 28);
-      ctx.globalAlpha = 0.08 + 0.11 * Math.abs(Math.sin(elapsedSec * 2.1 + i * 1.3));
+      ctx.globalAlpha = 0.08 + 0.1 * Math.abs(Math.sin(elapsedSec * 2.1 + i * 1.3));
       ctx.fillStyle = i % 3 === 0 ? '#fffbeb' : accent;
       ctx.fillRect(rx - rw / 2, ry, rw, 1.5 + depth * 2.5);
     }
     ctx.restore();
-  } else if (isCity) {
-    // Animated city vehicle light streaks & rain/wet bokeh reflections
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    for (let i = 0; i < 6; i++) {
-      const prog = ((elapsedSec * (0.45 + (i % 3) * 0.18) + i * 0.21) % 1.2) - 0.1;
-      const sx = w * (0.5 + (i % 2 === 0 ? -1 : 1) * prog * 0.45);
-      const sy = h * (0.72 + prog * 0.28);
-      const streakLen = (35 + prog * 85) * (w / 960);
-      const col = i % 2 === 0 ? '#fb7185' : '#fef08a';
-      const sg = ctx.createLinearGradient(sx, sy, sx + (i % 2 === 0 ? -streakLen : streakLen), sy + 8);
-      sg.addColorStop(0, col);
-      sg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.globalAlpha = 0.42 * (1 - Math.abs(prog - 0.5));
-      ctx.strokeStyle = sg;
-      ctx.lineWidth = 2.5 + prog * 2;
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(sx + (i % 2 === 0 ? -streakLen : streakLen), sy + 10);
-      ctx.stroke();
-    }
-    ctx.restore();
-  } else if (isSpace) {
-    // Multi-depth drifting cosmic micro-dust & subtle starlight twinkle
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    for (let i = 0; i < 36; i++) {
-      const speed = 4 + (i % 5) * 6;
-      const sx = ((i * 197 + elapsedSec * speed) % (w + 40)) - 20;
-      const sy = ((i * 113 + Math.sin(elapsedSec * 0.4 + i) * 8) % h + h) % h;
-      const twinkle = 0.18 + 0.5 * Math.abs(Math.sin(elapsedSec * 1.8 + i));
-      ctx.globalAlpha = twinkle;
-      ctx.fillStyle = i % 4 === 0 ? accent : '#f8fafc';
-      ctx.beginPath();
-      ctx.arc(sx, sy, 0.8 + (i % 3) * 0.7, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
   }
 
-  // 4. Organic floating dust motes / shallow depth-of-field bokeh orbs
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  for (let b = 0; b < 9; b++) {
-    const bx = ((b * 183 + elapsedSec * (14 + b * 4)) % (w + 80)) - 40;
-    const by = h * (0.14 + ((b * 23) % 72) / 100) + Math.sin(elapsedSec * 0.9 + b) * 16;
-    const br = (14 + (b % 4) * 12) * (w / 960);
-    const orb = ctx.createRadialGradient(bx, by, 0, bx, by, br);
-    orb.addColorStop(0, '#ffffff');
-    orb.addColorStop(0.45, accent);
-    orb.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.globalAlpha = 0.08;
-    ctx.fillStyle = orb;
-    ctx.beginPath();
-    ctx.arc(bx, by, br, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-
-  // 5. Moving subtle Anamorphic Horizon Lens Flare
+  // 4. Anamorphic Horizon Lens Flare
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
   const flareY = h * (0.34 + Math.sin(elapsedSec * 0.25) * 0.03);
@@ -720,28 +1655,19 @@ export function renderVideoSceneFrame(
   const { sceneIdx, sceneLocal, scene } = getSceneAtTime(scenes, elapsedSec);
   const dur = Math.max(2, scene.durationSec || 4);
   const t = Math.min(1, Math.max(0, sceneLocal / dur));
+  const topicJoined = `${project.title} ${scene.headline} ${scene.caption}`;
 
   const [bgA, bgB, accent] = VIDEO_PALETTES[scene.palette] || VIDEO_PALETTES.cyan;
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, bgA);
-  grad.addColorStop(0.58, bgB);
-  grad.addColorStop(1, '#020617');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
+  const resolvedTimeOfDay: VideoTimeOfDay =
+    scene.timeOfDay && scene.timeOfDay !== 'auto'
+      ? scene.timeOfDay
+      : detectTimeOfDayFromPrompt(topicJoined);
+  const parallaxDepth = Math.max(0.4, Math.min(2.0, scene.parallaxDepth ?? 1.1));
+  const incomingMotion = scene.motionIntensity ?? 1.0;
+  const parallaxShift = Math.sin(t * Math.PI) * 32 * parallaxDepth;
 
-  // Volumetric sky / atmosphere bloom
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  const bloomX = w * (0.64 + Math.sin(elapsedSec * 0.25) * 0.04);
-  const bloomY = h * 0.34;
-  const bloom = ctx.createRadialGradient(bloomX, bloomY, 10, bloomX, bloomY, w * 0.62);
-  bloom.addColorStop(0, accent);
-  bloom.addColorStop(0.42, bgB);
-  bloom.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.globalAlpha = 0.34;
-  ctx.fillStyle = bloom;
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
+  // Layer 1: Dynamic Time-of-Day Celestial Sky Dome
+  drawTimeOfDaySky(ctx, w, h, resolvedTimeOfDay, bgA, bgB, accent, elapsedSec, t, parallaxShift);
 
   // Configurable shot cut / transition engine
   const transitionType: VideoTransition = scene.transition || 'dissolve';
@@ -751,7 +1677,6 @@ export function renderVideoSceneFrame(
   const easeTrans = 0.5 - 0.5 * Math.cos(Math.PI * transProg);
 
   const incomingVis = resolveSceneVisualImage(project, scene, sceneIdx);
-  const incomingMotion = scene.motionIntensity ?? 1.0;
 
   if (inTrans && transitionType === 'dissolve') {
     const prevScene = scenes[sceneIdx - 1];
@@ -900,7 +1825,30 @@ export function renderVideoSceneFrame(
     );
   }
 
-  // Real-time living atmospheric physics scaled by atmosphere intensity
+  // Layer 4: Real-Time Articulated Foreground Actor Animation
+  const resolvedActor: VideoActorType =
+    scene.animatedSubject && scene.animatedSubject !== 'auto'
+      ? scene.animatedSubject
+      : scene.mediaImage || project.sourceImage
+      ? 'none'
+      : detectActorFromPrompt(topicJoined);
+  drawArticulatedActorRig(
+    ctx,
+    w,
+    h,
+    resolvedActor,
+    accent,
+    elapsedSec,
+    t,
+    incomingMotion,
+    parallaxShift
+  );
+
+  // Layer 5: Dynamic Weather Particles + Volumetric God-Rays & Atmosphere
+  const resolvedWeather: VideoWeatherType =
+    scene.weatherFx || detectWeatherFromPrompt(topicJoined);
+  drawWeatherParticles(ctx, w, h, resolvedWeather, accent, elapsedSec, incomingMotion);
+
   if (colorSettings.atmosphere > 0) {
     ctx.save();
     ctx.globalAlpha = Math.min(1.5, colorSettings.atmosphere / 100);
@@ -911,12 +1859,12 @@ export function renderVideoSceneFrame(
       accent,
       elapsedSec,
       scene.visualStyle || 'aurora',
-      `${project.title} ${scene.headline} ${scene.caption}`
+      topicJoined
     );
     ctx.restore();
   }
 
-  // Optical color grade, film grain & camera vignette
+  // Layer 6: Optical color grade, film grain & camera vignette
   applyColorGradeAndOpticalFinish(ctx, w, h, colorGrade, elapsedSec, colorSettings);
 
   const scaleFactor = w / (aspect === '16:9' ? 960 : aspect === '1:1' ? 720 : 540);
@@ -1490,13 +2438,70 @@ export function applyOfflineAiVideoEdit(
     changes.push('Deepened moody shadows & vignette');
   }
 
+  if (/\b(60\s*fps|60fps)\b/.test(lower)) {
+    next.fps = 60;
+    changes.push('Set timeline render rate to 60 FPS');
+  } else if (/\b(30\s*fps|30fps)\b/.test(lower)) {
+    next.fps = 30;
+    changes.push('Set timeline render rate to 30 FPS');
+  }
+
+  // Optional weather FX override via copilot text
+  if (/\b(rain|storm|monsoon|wet)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, weatherFx: 'rain' }));
+    changes.push('Added animated rain streaks across timeline');
+  } else if (/\b(snow|winter|blizzard)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, weatherFx: 'snow' }));
+    changes.push('Added drifting snow physics');
+  } else if (/\b(embers|fire|sparks)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, weatherFx: 'embers' }));
+    changes.push('Added rising ember sparks');
+  } else if (/\b(speed\s*lines|velocity)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, weatherFx: 'speedlines' }));
+    changes.push('Enabled high-speed motion streaks');
+  }
+
+  // Optional time-of-day override
+  if (/\b(night|midnight)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, timeOfDay: 'night' }));
+    changes.push('Shifted sky dome to night mode');
+  } else if (/\b(sunrise|dawn)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, timeOfDay: 'sunrise' }));
+    changes.push('Shifted lighting to rising dawn');
+  } else if (/\b(sunset|dusk|golden hour)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, timeOfDay: 'sunset' }));
+    changes.push('Shifted lighting to sunset horizon');
+  }
+
+  // Optional articulated actor injection
+  if (/\b(supercar|sports car|car|racing)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, animatedSubject: 'car' }));
+    changes.push('Set animated actor to Supercar');
+  } else if (/\b(rocket|launch|starship)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, animatedSubject: 'rocket' }));
+    changes.push('Set animated actor to Rocket Launch');
+  } else if (/\b(astronaut|spacewalk)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, animatedSubject: 'astronaut' }));
+    changes.push('Set animated actor to Astronaut');
+  } else if (/\b(drone|quadcopter)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, animatedSubject: 'drone' }));
+    changes.push('Set animated actor to Cinema Drone');
+  } else if (/\b(whale|dolphin)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, animatedSubject: 'whale' }));
+    changes.push('Set animated actor to Ocean Whale');
+  } else if (/\b(train|bullet train)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, animatedSubject: 'train' }));
+    changes.push('Set animated actor to Bullet Train');
+  }
+
   if (changes.length === 0) {
     next.scenes = next.scenes.map((sc, i) => ({
       ...sc,
       transition: (['dissolve', 'zoom-blur', 'slide-left', 'fade-black'] as VideoTransition[])[i % 4],
       motionIntensity: 1.25,
+      parallaxDepth: 1.35,
     }));
-    changes.push('Polished scene transitions and Steadicam camera curves');
+    changes.push('Polished scene transitions, 2.5D parallax, and Steadicam camera curves');
   }
 
   return {

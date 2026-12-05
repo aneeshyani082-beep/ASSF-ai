@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { sound } from '../services/soundEffects';
 import {
   BuiltVideoProject,
+  VideoActorType,
   VideoAspectRatio,
   VideoCameraMotion,
   VideoColorGrade,
@@ -10,8 +11,10 @@ import {
   VideoMood,
   VideoPalette,
   VideoScene,
+  VideoTimeOfDay,
   VideoTransition,
   VideoVisualStyle,
+  VideoWeatherType,
 } from '../types/edge';
 import {
   DEFAULT_VIDEO_COLOR_SETTINGS,
@@ -100,6 +103,10 @@ const INITIAL_PRO_PROJECT: BuiltVideoProject = {
       visualStyle: 'aurora',
       cameraMotion: 'zoom-in',
       motionIntensity: 1.0,
+      animatedSubject: 'product-hero',
+      weatherFx: 'pollen',
+      timeOfDay: 'night',
+      parallaxDepth: 1.25,
       transition: 'dissolve',
       transitionSec: 0.55,
       sceneArtworkSvg: buildProceduralSceneArtworkSvg('futuristic audio studio glowing wave', 0, 'cyan'),
@@ -115,7 +122,11 @@ const INITIAL_PRO_PROJECT: BuiltVideoProject = {
       palette: 'emerald',
       visualStyle: 'particles',
       cameraMotion: 'pan-right',
-      motionIntensity: 1.0,
+      motionIntensity: 1.05,
+      animatedSubject: 'product-hero',
+      weatherFx: 'pollen',
+      timeOfDay: 'night',
+      parallaxDepth: 1.25,
       transition: 'dissolve',
       transitionSec: 0.55,
       sceneArtworkSvg: buildProceduralSceneArtworkSvg('clean energy glowing pulse technology', 1, 'emerald'),
@@ -131,7 +142,11 @@ const INITIAL_PRO_PROJECT: BuiltVideoProject = {
       palette: 'violet',
       visualStyle: 'cosmos',
       cameraMotion: 'ken-burns',
-      motionIntensity: 1.0,
+      motionIntensity: 1.1,
+      animatedSubject: 'neural-core',
+      weatherFx: 'stars',
+      timeOfDay: 'night',
+      parallaxDepth: 1.35,
       transition: 'zoom-blur',
       transitionSec: 0.55,
       sceneArtworkSvg: buildProceduralSceneArtworkSvg('global neural cosmos network light', 2, 'violet'),
@@ -147,7 +162,11 @@ const INITIAL_PRO_PROJECT: BuiltVideoProject = {
       palette: 'amber',
       visualStyle: 'orbits',
       cameraMotion: 'zoom-out',
-      motionIntensity: 1.0,
+      motionIntensity: 1.05,
+      animatedSubject: 'earth-orbit',
+      weatherFx: 'stars',
+      timeOfDay: 'night',
+      parallaxDepth: 1.3,
       transition: 'fade-black',
       transitionSec: 0.65,
       sceneArtworkSvg: buildProceduralSceneArtworkSvg('golden horizon sunset cinematic finale', 3, 'amber'),
@@ -288,6 +307,10 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
           transition: sc.transition || 'dissolve',
           transitionSec: sc.transitionSec ?? 0.55,
           motionIntensity: sc.motionIntensity ?? 1.0,
+          animatedSubject: sc.animatedSubject || 'auto',
+          weatherFx: sc.weatherFx || 'none',
+          timeOfDay: sc.timeOfDay || 'auto',
+          parallaxDepth: sc.parallaxDepth ?? 1.15,
         })),
       };
       setProject(normalized);
@@ -761,7 +784,7 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
               mood: json.data.mood || project.mood,
               colorGrade: json.data.colorGrade || detectColorGradeFromMood(json.data.mood || 'cinematic'),
               hudMode: json.data.hudMode || hudMode,
-              fps: project.fps || 30,
+              fps: json.data.fps || project.fps || 30,
               musicVolume: project.musicVolume ?? 0.7,
               colorSettings: { ...DEFAULT_VIDEO_COLOR_SETTINGS },
               ...(project.sourceImage ? { sourceImage: project.sourceImage } : {}),
@@ -770,6 +793,10 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
                 transition: sc.transition || 'dissolve',
                 transitionSec: sc.transitionSec ?? 0.55,
                 motionIntensity: sc.motionIntensity ?? 1.0,
+                animatedSubject: sc.animatedSubject || 'auto',
+                weatherFx: sc.weatherFx || 'none',
+                timeOfDay: sc.timeOfDay || 'auto',
+                parallaxDepth: sc.parallaxDepth ?? 1.15,
               })),
             };
             await preloadVideoProjectAssets(generated);
@@ -813,8 +840,23 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
         if (res.ok) {
           const json = await res.json();
           if (json.project?.scenes?.length > 0) {
-            await preloadVideoProjectAssets(json.project);
-            commitProject(json.project, true);
+            const updatedProject: BuiltVideoProject = {
+              ...project,
+              ...json.project,
+              fps: json.project.fps || project.fps || 30,
+              scenes: json.project.scenes.map((sc: VideoScene) => ({
+                ...sc,
+                transition: sc.transition || 'dissolve',
+                transitionSec: sc.transitionSec ?? 0.55,
+                motionIntensity: sc.motionIntensity ?? 1.0,
+                animatedSubject: sc.animatedSubject || 'auto',
+                weatherFx: sc.weatherFx || 'none',
+                timeOfDay: sc.timeOfDay || 'auto',
+                parallaxDepth: sc.parallaxDepth ?? 1.15,
+              })),
+            };
+            await preloadVideoProjectAssets(updatedProject);
+            commitProject(updatedProject, true);
             if (!customCmd) setAiEditCommand('');
             sound.playOtaSuccess();
             showToast(json.summary || 'AI Copilot edits applied');
@@ -1552,6 +1594,121 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
                     </select>
                   </div>
                 </div>
+
+                {/* Live Multi-Plane Animation Engine Controls */}
+                <div className="pt-3 border-t border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white">Live 3D &amp; Physics Rig</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        commitProject(
+                          (p) => ({
+                            ...p,
+                            scenes: p.scenes.map((s) => ({
+                              ...s,
+                              animatedSubject: activeScene.animatedSubject || 'auto',
+                              weatherFx: activeScene.weatherFx || 'none',
+                              timeOfDay: activeScene.timeOfDay || 'auto',
+                              motionIntensity: activeScene.motionIntensity ?? 1.0,
+                              parallaxDepth: activeScene.parallaxDepth ?? 1.15,
+                            })),
+                          }),
+                          true
+                        );
+                        sound.playFlashTick();
+                        showToast('Applied animation rig & weather to all clips');
+                      }}
+                      className="text-[11px] text-cyan-400 hover:text-cyan-300 font-medium"
+                    >
+                      Apply Look to All Clips
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Animated Subject Rig</label>
+                    <select
+                      value={activeScene.animatedSubject || 'auto'}
+                      onChange={(e) =>
+                        updateSelectedScene({ animatedSubject: e.target.value as VideoActorType }, true)
+                      }
+                      className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1.5 text-white"
+                    >
+                      <option value="auto">Auto-Detect from Story</option>
+                      <option value="car">Supercar / Night Cruiser</option>
+                      <option value="rocket">Orbital Rocket Launch</option>
+                      <option value="astronaut">Astronaut Surface Walk</option>
+                      <option value="plane">Jet Aircraft Banking</option>
+                      <option value="drone">Quadcopter Aerial Drone</option>
+                      <option value="train">Shinkansen Bullet Train</option>
+                      <option value="whale">Ocean Whale &amp; Caustics</option>
+                      <option value="runner">Athletic Sprinter Gait</option>
+                      <option value="birds">Migrating Bird Flock</option>
+                      <option value="robot">Cybernetic AI Robot</option>
+                      <option value="earth-orbit">Orbital Satellite Horizon</option>
+                      <option value="product-hero">Floating Hardware Showcase</option>
+                      <option value="neural-core">3D Rotating Neural Core</option>
+                      <option value="waterfall">Cascading Waterfall &amp; Mist</option>
+                      <option value="none">None (Artwork / Photo Only)</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Weather Physics</label>
+                      <select
+                        value={activeScene.weatherFx || 'none'}
+                        onChange={(e) =>
+                          updateSelectedScene({ weatherFx: e.target.value as VideoWeatherType }, true)
+                        }
+                        className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1.5 text-white"
+                      >
+                        <option value="none">Clear / None</option>
+                        <option value="rain">Slanted Rain Streaks</option>
+                        <option value="snow">Drifting Snowflakes</option>
+                        <option value="embers">Rising Fire Embers</option>
+                        <option value="speedlines">Action Speed Lines</option>
+                        <option value="stars">Twinkling Starfield</option>
+                        <option value="pollen">Golden Sun Pollen</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">Sky Time of Day</label>
+                      <select
+                        value={activeScene.timeOfDay || 'auto'}
+                        onChange={(e) =>
+                          updateSelectedScene({ timeOfDay: e.target.value as VideoTimeOfDay }, true)
+                        }
+                        className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1.5 text-white"
+                      >
+                        <option value="auto">Auto Lighting</option>
+                        <option value="sunrise">Golden Sunrise</option>
+                        <option value="day">Crisp Daylight</option>
+                        <option value="golden-hour">Warm Golden Hour</option>
+                        <option value="sunset">Crimson Sunset</option>
+                        <option value="night">Deep Night Sky</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex justify-between text-[11px] text-slate-400 mb-1">
+                      <span>2.5D Parallax Depth</span>
+                      <span className="font-mono tabular-nums text-cyan-300">
+                        {(activeScene.parallaxDepth ?? 1.15).toFixed(2)}x
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={2.0}
+                      step={0.05}
+                      value={activeScene.parallaxDepth ?? 1.15}
+                      onChange={(e) => updateSelectedScene({ parallaxDepth: Number(e.target.value) })}
+                      className="w-full accent-cyan-400"
+                    />
+                  </div>
+                </div>
               </>
             )}
 
@@ -1799,6 +1956,8 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
                   <div className="grid grid-cols-2 gap-1.5 pt-1">
                     {[
                       { label: 'Fast Reel Pace', cmd: 'Make pacing faster and punchy with zoom-blur cuts' },
+                      { label: '60 FPS Action', cmd: 'Set 60 fps with speed lines and dynamic action energy' },
+                      { label: 'Night Rain', cmd: 'Switch to night sky with rain weather and cyber neon grade' },
                       { label: 'Teal & Orange', cmd: 'Switch to Teal & Orange blockbuster grade' },
                       { label: 'Noir Documentary', cmd: 'Noir black & white documentary slow dissolve pacing' },
                       { label: 'Rewrite Scripts', cmd: 'Rewrite all voiceovers and headlines to sound sharp and inspiring' },

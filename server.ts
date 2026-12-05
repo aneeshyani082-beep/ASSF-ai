@@ -511,6 +511,45 @@ const AGENTIC_TOOLS: FunctionDeclaration[] = [
   },
 ];
 
+function detectServerActor(text: string): string {
+  const lower = text.toLowerCase();
+  if (/\b(rocket|starship|launch|missile|liftoff|falcon|shuttle|booster)\b/.test(lower)) return 'rocket';
+  if (/\b(astronaut|cosmonaut|spacewalk|mars landing|moon walk|lunar)\b/.test(lower)) return 'astronaut';
+  if (/\b(car|supercar|hypercar|sports car|racing|racecar|ferrari|lamborghini|porsche|tesla|ev|motorcycle|highway|drift)\b/.test(lower)) return 'car';
+  if (/\b(train|bullet train|shinkansen|subway|metro|rail|locomotive)\b/.test(lower)) return 'train';
+  if (/\b(drone|quadcopter|uav|flying car|evtol|air taxi)\b/.test(lower)) return 'drone';
+  if (/\b(airplane|aircraft|jet|fighter jet|plane|aviation|flight|boeing|airbus)\b/.test(lower)) return 'plane';
+  if (/\b(whale|dolphin|shark|marine|underwater|coral|reef|diving|submarine|ocean)\b/.test(lower)) return 'whale';
+  if (/\b(waterfall|cascade|rapids|river|rainforest|jungle)\b/.test(lower)) return 'waterfall';
+  if (/\b(runner|sprint|sprinter|athlete|marathon|jogger|fitness|sport|football|soccer)\b/.test(lower)) return 'runner';
+  if (/\b(bird|eagle|falcon|seagull|flock|meadow|forest|mountain|valley|sunrise|sunset)\b/.test(lower)) return 'birds';
+  if (/\b(robot|android|humanoid|cyborg|mech|robotics|automation)\b/.test(lower)) return 'robot';
+  if (/\b(orbit|earth|satellite|iss|planet|cosmos|galaxy|space)\b/.test(lower)) return 'earth-orbit';
+  if (/\b(earbud|watch|smartwatch|phone|smartphone|laptop|headphone|camera|shoe|perfume|bottle|product|gadget)\b/.test(lower)) return 'product-hero';
+  if (/\b(neural|quantum|chip|silicon|ai core|brain|processor|circuit|matrix|network)\b/.test(lower)) return 'neural-core';
+  return 'birds';
+}
+
+function detectServerWeather(text: string): string {
+  const lower = text.toLowerCase();
+  if (/\b(rain|storm|monsoon|thunder|wet|drizzle|downpour)\b/.test(lower)) return 'rain';
+  if (/\b(snow|winter|blizzard|arctic|glacier|frost|ice)\b/.test(lower)) return 'snow';
+  if (/\b(fire|flame|volcano|lava|ember|sparks|rocket|launch|desert|mars)\b/.test(lower)) return 'embers';
+  if (/\b(speed|fast|race|racing|hypercar|drift|turbo|jet|bullet train|hyperloop)\b/.test(lower)) return 'speedlines';
+  if (/\b(space|galaxy|cosmos|nebula|night|moon|star|orbit|astronaut)\b/.test(lower)) return 'stars';
+  return 'pollen';
+}
+
+function detectServerTimeOfDay(text: string): string {
+  const lower = text.toLowerCase();
+  if (/\b(sunrise|dawn|morning)\b/.test(lower)) return 'sunrise';
+  if (/\b(sunset|dusk|twilight|evening)\b/.test(lower)) return 'sunset';
+  if (/\b(golden hour|amber sky|warm horizon)\b/.test(lower)) return 'golden-hour';
+  if (/\b(night|midnight|neon|cyber|dark|cosmos|space|galaxy|moon|stars)\b/.test(lower)) return 'night';
+  if (/\b(noon|bright day|afternoon|sunny day)\b/.test(lower)) return 'day';
+  return 'golden-hour';
+}
+
 function buildTopicSceneSvg(topic: string, idx: number, accent = '#22d3ee'): string {
   const lower = topic.toLowerCase();
   const isMars = /\bmars\b/.test(lower);
@@ -518,25 +557,27 @@ function buildTopicSceneSvg(topic: string, idx: number, accent = '#22d3ee'): str
   if (/\b(space|mars|rocket|moon|star|galaxy|planet|orbit|astronaut|cosmos)\b/.test(lower)) {
     const pCore = isMars ? '#ea580c' : accent;
     const pDark = isMars ? '#3b0712' : '#090d26';
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><radialGradient id="sg${idx}" cx="30%" cy="28%" r="68%"><stop offset="0%" stop-color="#fffbeb" stop-opacity="0.98"/><stop offset="32%" stop-color="${pCore}" stop-opacity="0.94"/><stop offset="82%" stop-color="${pDark}" stop-opacity="0.98"/><stop offset="100%" stop-color="#020617" stop-opacity="1"/></radialGradient><filter id="spg${idx}" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="14"/></filter></defs><ellipse cx="320" cy="175" rx="340" ry="130" fill="${accent}" opacity="0.16" filter="url(#spg${idx})" transform="rotate(-14 320 175)"/><circle cx="${680 - shift}" cy="195" r="168" fill="${pCore}" opacity="0.28" filter="url(#spg${idx})"/><circle cx="${680 - shift}" cy="195" r="144" fill="url(#sg${idx})"/><ellipse cx="${680 - shift}" cy="202" rx="236" ry="42" fill="none" stroke="${accent}" stroke-opacity="0.48" stroke-width="3.5" transform="rotate(-14 ${680 - shift} 202)"/><path d="M0 432 L180 392 L390 422 L640 375 L960 405 L960 540 L0 540 Z" fill="#0f172a" opacity="0.72"/><path d="M0 470 Q260 405 560 448 T960 425 L960 540 L0 540 Z" fill="${isMars ? '#2e1008' : '#090d1a'}" opacity="0.94"/><path d="M0 472 Q260 407 560 450 T960 427" fill="none" stroke="#fde68a" stroke-opacity="0.34" stroke-width="2"/><g transform="translate(${295 + idx * 14}, 355)"><ellipse cx="8" cy="96" rx="44" ry="8" fill="#000" opacity="0.58"/><rect x="-14" y="18" width="28" height="46" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/><circle cx="0" cy="6" r="16" fill="#fff" stroke="#94a3b8" stroke-width="1.5"/><ellipse cx="4" cy="5" rx="10" ry="8" fill="#090d16"/><ellipse cx="7" cy="3" rx="4" ry="2.5" fill="${accent}" opacity="0.85"/><path d="M-11 62 L-15 92 M11 62 L16 92" stroke="#cbd5e1" stroke-width="8" stroke-linecap="round"/></g></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><radialGradient id="sg${idx}" cx="30%" cy="28%" r="68%"><stop offset="0%" stop-color="#fffbeb" stop-opacity="0.98"/><stop offset="32%" stop-color="${pCore}" stop-opacity="0.94"/><stop offset="82%" stop-color="${pDark}" stop-opacity="0.98"/><stop offset="100%" stop-color="#020617" stop-opacity="1"/></radialGradient><filter id="spg${idx}" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="14"/></filter></defs><ellipse cx="320" cy="175" rx="340" ry="130" fill="${accent}" opacity="0.16" filter="url(#spg${idx})" transform="rotate(-14 320 175)"/><circle cx="${680 - shift}" cy="195" r="168" fill="${pCore}" opacity="0.28" filter="url(#spg${idx})"/><circle cx="${680 - shift}" cy="195" r="144" fill="url(#sg${idx})"/><ellipse cx="${680 - shift}" cy="202" rx="236" ry="42" fill="none" stroke="${accent}" stroke-opacity="0.48" stroke-width="3.5" transform="rotate(-14 ${680 - shift} 202)"/><path d="M0 432 L180 392 L390 422 L640 375 L960 405 L960 540 L0 540 Z" fill="#0f172a" opacity="0.72"/><path d="M0 470 Q260 405 560 448 T960 425 L960 540 L0 540 Z" fill="${isMars ? '#2e1008' : '#090d1a'}" opacity="0.94"/><path d="M0 472 Q260 407 560 450 T960 427" fill="none" stroke="#fde68a" stroke-opacity="0.34" stroke-width="2"/></svg>`;
   }
-  if (/\b(ocean|sea|water|nature|forest|mountain|solar|earth|green|clean|climate|sunset|sunrise)\b/.test(lower)) {
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><radialGradient id="sn${idx}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#ffffff"/><stop offset="35%" stop-color="#fde047" stop-opacity="0.88"/><stop offset="75%" stop-color="${accent}" stop-opacity="0.32"/><stop offset="100%" stop-color="${accent}" stop-opacity="0"/></radialGradient><linearGradient id="mt${idx}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${accent}" stop-opacity="0.42"/><stop offset="100%" stop-color="#0f172a" stop-opacity="0.95"/></linearGradient><filter id="cl${idx}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="12"/></filter></defs><circle cx="${620 - shift}" cy="215" r="185" fill="url(#sn${idx})"/><circle cx="${620 - shift}" cy="215" r="42" fill="#fffbeb" opacity="0.98"/><ellipse cx="260" cy="140" rx="150" ry="24" fill="#fde68a" opacity="0.22" filter="url(#cl${idx})"/><path d="M0 345 L180 210 L350 315 L560 175 L770 305 L960 220 L960 440 L0 440 Z" fill="url(#mt${idx})"/><ellipse cx="480" cy="395" rx="420" ry="24" fill="${accent}" opacity="0.16" filter="url(#cl${idx})"/><rect x="0" y="405" width="960" height="135" fill="#04121f" opacity="0.92"/><path d="M${560 - shift} 405 L${690 - shift} 405 L${780 - shift} 540 L${470 - shift} 540 Z" fill="#fde68a" fill-opacity="0.22"/><line x1="${580 - shift}" y1="432" x2="${670 - shift}" y2="432" stroke="#fffbeb" stroke-opacity="0.42" stroke-width="2"/><line x1="${545 - shift}" y1="472" x2="${705 - shift}" y2="472" stroke="#fffbeb" stroke-opacity="0.3" stroke-width="2"/></svg>`;
+  if (/\b(ocean|sea|water|nature|forest|mountain|solar|earth|green|clean|climate|sunset|sunrise|waterfall)\b/.test(lower)) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><linearGradient id="mt${idx}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${accent}" stop-opacity="0.42"/><stop offset="100%" stop-color="#0f172a" stop-opacity="0.95"/></linearGradient><filter id="cl${idx}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="12"/></filter></defs><ellipse cx="260" cy="140" rx="150" ry="24" fill="#fde68a" opacity="0.22" filter="url(#cl${idx})"/><path d="M0 345 L180 210 L350 315 L560 175 L770 305 L960 220 L960 440 L0 440 Z" fill="url(#mt${idx})"/><ellipse cx="480" cy="395" rx="420" ry="24" fill="${accent}" opacity="0.16" filter="url(#cl${idx})"/><rect x="0" y="405" width="960" height="135" fill="#04121f" opacity="0.88"/><path d="M${560 - shift} 405 L${690 - shift} 405 L${780 - shift} 540 L${470 - shift} 540 Z" fill="#fde68a" fill-opacity="0.18"/></svg>`;
   }
-  if (/\b(city|car|building|street|skyline|tower|cyberpunk|night)\b/.test(lower)) {
+  if (/\b(city|car|building|street|skyline|tower|cyberpunk|night|train)\b/.test(lower)) {
     const heights = [205, 275, 165, 315, 235, 290, 185, 245];
     const bars = heights
       .map((bh, bIdx) => `<rect x="${280 + bIdx * 80}" y="${420 - bh}" width="58" height="${bh}" rx="3" fill="#070b17" stroke="${accent}" stroke-opacity="0.45" stroke-width="1.5"/><rect x="${290 + bIdx * 80}" y="${440 - bh}" width="38" height="6" rx="2" fill="${accent}" opacity="0.58"/><rect x="${290 + bIdx * 80}" y="${462 - bh}" width="38" height="6" rx="2" fill="#fde68a" opacity="0.32"/>`)
       .join('');
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><filter id="cf${idx}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="14"/></filter></defs><circle cx="${620 - shift}" cy="150" r="145" fill="${accent}" fill-opacity="0.22" filter="url(#cf${idx})"/>${bars}<rect x="0" y="420" width="960" height="120" fill="#020617" opacity="0.92"/><line x1="0" y1="420" x2="960" y2="420" stroke="${accent}" stroke-width="2.5" stroke-opacity="0.72"/><path d="M405 422 L150 540 M555 422 L810 540" stroke="#fde68a" stroke-opacity="0.35" stroke-width="2.5"/></svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><filter id="cf${idx}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="14"/></filter></defs><circle cx="${620 - shift}" cy="150" r="145" fill="${accent}" fill-opacity="0.22" filter="url(#cf${idx})"/>${bars}<rect x="0" y="420" width="960" height="120" fill="#020617" opacity="0.82"/><line x1="0" y1="420" x2="960" y2="420" stroke="${accent}" stroke-width="2.5" stroke-opacity="0.72"/></svg>`;
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><radialGradient id="cr${idx}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${accent}" stop-opacity="0.56"/><stop offset="100%" stop-color="#020617" stop-opacity="0"/></radialGradient><filter id="gl${idx}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="12"/></filter></defs><circle cx="${650 - shift}" cy="245" r="220" fill="url(#cr${idx})" filter="url(#gl${idx})"/><g stroke="${accent}" stroke-opacity="0.62" fill="none" stroke-width="2.2"><polygon points="650,115 760,180 760,310 650,375 540,310 540,180"/><polygon points="650,155 725,200 725,290 650,335 575,290 575,200" stroke-opacity="0.82"/><circle cx="650" cy="245" r="46" fill="${accent}" fill-opacity="0.24"/></g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540"><defs><radialGradient id="cr${idx}" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${accent}" stop-opacity="0.42"/><stop offset="100%" stop-color="#020617" stop-opacity="0"/></radialGradient></defs><circle cx="${650 - shift}" cy="245" r="220" fill="url(#cr${idx})"/></svg>`;
 }
 
 function buildServerFallbackVideoProject(prompt: string, sourceImage?: string, preferredMood?: string) {
   const clean = prompt.trim() || 'ASSF Advanced AI Showcase';
-  const aspectRatio: '16:9' | '9:16' = /\b(9:16|vertical|reel|reels|short|shorts|tiktok|portrait)\b/i.test(clean)
+  const aspectRatio: '16:9' | '9:16' | '1:1' = /\b(9:16|vertical|reel|reels|short|shorts|tiktok|portrait)\b/i.test(clean)
     ? '9:16'
+    : /\b(1:1|square|instagram post|feed post)\b/i.test(clean)
+    ? '1:1'
     : '16:9';
   const mood: 'cinematic' | 'upbeat' | 'ambient' | 'cyber' | 'inspiring' =
     (preferredMood as any) ||
@@ -548,10 +589,14 @@ function buildServerFallbackVideoProject(prompt: string, sourceImage?: string, p
       ? 'ambient'
       : 'cinematic');
 
+  const actor = sourceImage ? 'none' : detectServerActor(clean);
+  const weather = detectServerWeather(clean);
+  const timeOfDay = detectServerTimeOfDay(clean);
+
   const shortTopic =
     clean
       .replace(
-        /^(make|create|build|generate|produce|design|direct|animate)\s+(an?\s+)?(original\s+)?(ai\s+)?(short\s+)?(cinematic\s+)?(video|reel|promo|explainer|clip|film)?\s*(about|on|for|of|from)?\s*/i,
+        /^(make|create|build|generate|produce|design|direct|animate)\s+(an?\s+)?(original\s+)?(realistic\s+)?(advanced\s+)?(ai\s+)?(short\s+)?(cinematic\s+)?(video|reel|promo|explainer|clip|film|animation)?\s*(about|on|for|of|from)?\s*/i,
         ''
       )
       .trim()
@@ -563,59 +608,88 @@ function buildServerFallbackVideoProject(prompt: string, sourceImage?: string, p
     mood,
     colorGrade: mood === 'cyber' ? ('teal-orange' as const) : ('kodak-film' as const),
     hudMode: 'cinema' as const,
-    directorNotes: `Realistic multi-plane ${mood} AI cinema film directed for "${title}".`,
+    fps: /\b(60\s*fps|race|racing|supercar|speed|drone|jet|fighter|rocket)\b/i.test(clean) ? 60 : 30,
+    directorNotes: `Multi-plane ${mood} animation starring ${actor} at ${timeOfDay} with ${weather} physics.`,
     ...(sourceImage ? { sourceImage } : {}),
     scenes: [
       {
-        title: 'Scene 01 · Hook',
+        title: 'Scene 01 · Establishing',
         headline: title,
-        caption: 'Original AI production with multi-layer vector cinema & camera motion.',
-        metricBadge: 'AI ORIGINAL',
-        voiceover: `Introducing ${title}. Experience an original visual story crafted by ASSF AI.`,
-        subtitle: `Introducing ${title}`,
+        caption: `Wide atmospheric view: ${clean.slice(0, 72)}`,
+        metricBadge: 'SCENE I',
+        voiceover: `${title}. Opening wide shot capturing depth, lighting, and live motion.`,
+        subtitle: `${title} — Wide establishing shot`,
         durationSec: 4,
         palette: 'cyan' as const,
-        visualStyle: 'cosmos' as const,
+        visualStyle: 'aurora' as const,
         cameraMotion: 'zoom-in' as const,
+        motionIntensity: 1.05,
+        parallaxDepth: 1.2,
+        animatedSubject: actor,
+        weatherFx: weather,
+        timeOfDay,
+        transition: 'dissolve' as const,
+        transitionSec: 0.55,
         sceneArtworkSvg: sourceImage ? undefined : buildTopicSceneSvg(clean, 0, '#22d3ee'),
       },
       {
-        title: 'Scene 02 · Core Innovation',
-        headline: 'Concept In Motion',
-        caption: clean.slice(0, 76) + (clean.length > 76 ? '...' : ''),
-        metricBadge: 'HIGH IMPACT',
-        voiceover: `Exploring the core vision behind ${clean.slice(0, 110)}.`,
-        subtitle: clean.slice(0, 62),
+        title: 'Scene 02 · Action Motion',
+        headline: 'Forward Momentum',
+        caption: `Dynamic tracking shot following ${title.slice(0, 44)} in real time.`,
+        metricBadge: 'TRACKING',
+        voiceover: `Tracking every movement as ${title} accelerates forward.`,
+        subtitle: `Dynamic tracking of ${title.slice(0, 38)}`,
         durationSec: 4,
         palette: 'violet' as const,
         visualStyle: 'aurora' as const,
         cameraMotion: 'pan-right' as const,
+        motionIntensity: 1.2,
+        parallaxDepth: 1.35,
+        animatedSubject: actor,
+        weatherFx: weather,
+        timeOfDay,
+        transition: 'slide-left' as const,
+        transitionSec: 0.5,
         sceneArtworkSvg: sourceImage ? undefined : buildTopicSceneSvg(clean, 1, '#a78bfa'),
       },
       {
-        title: 'Scene 03 · Scale & Metrics',
-        headline: 'Engineered Precision',
-        caption: 'Synchronized motion graphics, custom soundtrack, and crisp narration.',
-        metricBadge: 'HD CINEMA',
-        voiceover: 'Engineered with adaptive visual storytelling and synthesized audio scoring.',
-        subtitle: 'Precision visuals & synthesized audio score',
+        title: 'Scene 03 · Peak Climax',
+        headline: 'Peak Intensity',
+        caption: 'Volumetric light rays, deep parallax sweep, and peak action.',
+        metricBadge: 'CLIMAX',
+        voiceover: 'Light, atmosphere, and kinetic energy converge at peak intensity.',
+        subtitle: 'Volumetric light & peak kinetic action',
         durationSec: 4,
         palette: 'emerald' as const,
         visualStyle: 'neural' as const,
         cameraMotion: 'ken-burns' as const,
+        motionIntensity: 1.35,
+        parallaxDepth: 1.45,
+        animatedSubject: actor,
+        weatherFx: actor === 'car' || actor === 'train' || actor === 'plane' ? 'speedlines' : weather,
+        timeOfDay,
+        transition: 'zoom-blur' as const,
+        transitionSec: 0.45,
         sceneArtworkSvg: sourceImage ? undefined : buildTopicSceneSvg(clean, 2, '#34d399'),
       },
       {
-        title: 'Scene 04 · Finale',
-        headline: 'Ready To Export HD',
-        caption: 'Export playable .WebM HD video or extend with +2 AI scenes.',
-        metricBadge: 'EXPORT READY',
-        voiceover: `Your original AI video on ${title} is ready to download and share.`,
-        subtitle: 'Export .WebM HD or extend with +2 AI scenes',
+        title: 'Scene 04 · Finale Horizon',
+        headline: `${title.split(' ').slice(0, 3).join(' ')} · Finale`,
+        caption: 'Sweeping pull-back reveal across glowing horizon light.',
+        metricBadge: 'FINALE',
+        voiceover: `Closing on the glowing horizon of ${title}.`,
+        subtitle: `${title} — Closing horizon shot`,
         durationSec: 4,
         palette: 'amber' as const,
         visualStyle: 'rocket' as const,
         cameraMotion: 'zoom-out' as const,
+        motionIntensity: 1.0,
+        parallaxDepth: 1.15,
+        animatedSubject: actor,
+        weatherFx: weather,
+        timeOfDay: timeOfDay === 'sunrise' ? 'golden-hour' : timeOfDay,
+        transition: 'fade-black' as const,
+        transitionSec: 0.65,
         sceneArtworkSvg: sourceImage ? undefined : buildTopicSceneSvg(clean, 3, '#fbbf24'),
       },
     ],
@@ -632,6 +706,7 @@ async function generateVideoProject(
   mood: 'cinematic' | 'upbeat' | 'ambient' | 'cyber' | 'inspiring';
   colorGrade?: 'natural' | 'kodak-film' | 'teal-orange' | 'noir-contrast' | 'warm-sunset' | 'cyber-neon';
   hudMode?: 'cinema' | 'editorial' | 'clean';
+  fps?: number;
   directorNotes?: string;
   sourceImage?: string;
   scenes: Array<{
@@ -645,6 +720,13 @@ async function generateVideoProject(
     palette: 'cyan' | 'emerald' | 'amber' | 'violet' | 'rose' | 'gold';
     visualStyle: 'orbits' | 'wave' | 'bars' | 'grid' | 'particles' | 'rocket' | 'aurora' | 'cosmos' | 'cityscape' | 'neural';
     cameraMotion: 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right' | 'ken-burns';
+    animatedSubject?: string;
+    weatherFx?: string;
+    timeOfDay?: string;
+    parallaxDepth?: number;
+    motionIntensity?: number;
+    transition?: 'dissolve' | 'cut' | 'fade-black' | 'slide-left' | 'zoom-blur';
+    transitionSec?: number;
     sceneArtworkSvg?: string;
   }>;
 }> {
@@ -656,30 +738,45 @@ async function generateVideoProject(
     : '16:9';
   const defaultMood: any = preferredMood || 'cinematic';
 
-  const systemInstruction = `You are ASSF Photorealistic Cinema Director, Cinematographer & Vector Illustrator (${todayStr}).
-Turn ANY user prompt into a 4 to 5 scene realistic ORIGINAL animated AI film production tailored strictly to the user's request.
-For EACH scene, draw a richly shaded, atmospheric, multi-layered transparent-background SVG artwork ("sceneArtworkSvg") using <defs> linear/radial gradients, <filter> Gaussian blurs, volumetric light glow, terrain/architecture silhouettes, reflections, and cast shadows (never flat solid polygons or opaque full-screen boxes!).
-Return ONLY valid JSON with exact keys:
+  const systemInstruction = `You are ASSF Photorealistic Cinema Director, Lead 2.5D Animator & Cinematographer (${todayStr}).
+Turn the user's EXACT prompt into an accurate, visually cohesive 4 to 5 scene multi-plane animated film.
+Every scene headline, caption, voiceover, animatedSubject, weatherFx, timeOfDay, and SVG background MUST match the user's real subject accurately (NEVER mention exporting/downloading inside the film story!).
+Allowed animatedSubject (picks our real-time 60fps canvas articulated actor rig):
+"car" | "rocket" | "astronaut" | "plane" | "drone" | "whale" | "runner" | "birds" | "robot" | "earth-orbit" | "product-hero" | "neural-core" | "waterfall" | "train" | "none"
+Allowed weatherFx: "none" | "rain" | "snow" | "embers" | "stars" | "pollen" | "speedlines"
+Allowed timeOfDay: "sunrise" | "day" | "golden-hour" | "sunset" | "night"
+Allowed transition: "dissolve" | "cut" | "fade-black" | "slide-left" | "zoom-blur"
+
+For EACH scene, draw an atmospheric transparent-background SVG environment/scenery layer ("sceneArtworkSvg") using <defs> gradients & terrain/architecture silhouettes (NO opaque full-screen rects so the dynamic sky & 60fps actor rig shine!).
+Return ONLY valid JSON:
 {
   "title": "Short Catchy Video Title (3-6 words)",
-  "aspectRatio": "16:9" | "9:16",
+  "aspectRatio": "16:9" | "9:16" | "1:1",
   "mood": "cinematic" | "upbeat" | "ambient" | "cyber" | "inspiring",
-  "colorGrade": "kodak-film" | "natural" | "teal-orange" | "noir-contrast",
+  "colorGrade": "kodak-film" | "natural" | "teal-orange" | "noir-contrast" | "warm-sunset" | "cyber-neon",
   "hudMode": "cinema",
-  "directorNotes": "1 concise sentence describing realistic lighting, lens & audio direction",
+  "fps": 30 | 60,
+  "directorNotes": "1 concise sentence describing realistic lighting, lens & animation direction",
   "scenes": [
     {
-      "title": "Scene 01 · Establishing Shot",
+      "title": "Scene 01 · Establishing",
       "headline": "Bold 3-6 word film headline",
-      "caption": "Crisp 8-14 word cinematic description",
-      "metricBadge": "Short 2-3 word badge",
-      "voiceover": "Natural 1-2 sentence spoken narration for this scene",
+      "caption": "Crisp 8-14 word cinematic description matching user prompt",
+      "metricBadge": "Short 2-word tag",
+      "voiceover": "Natural 1-2 sentence narration for this scene",
       "subtitle": "Short 5-9 word timed subtitle",
       "durationSec": 4,
       "palette": "cyan" | "emerald" | "amber" | "violet" | "rose" | "gold",
       "visualStyle": "orbits" | "wave" | "bars" | "grid" | "particles" | "rocket" | "aurora" | "cosmos" | "cityscape" | "neural",
       "cameraMotion": "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "ken-burns",
-      "sceneArtworkSvg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'>...shaded photorealistic vector layers with gradients, reflections & blur filters...</svg>"
+      "animatedSubject": "car",
+      "weatherFx": "rain",
+      "timeOfDay": "night",
+      "parallaxDepth": 1.25,
+      "motionIntensity": 1.15,
+      "transition": "dissolve",
+      "transitionSec": 0.55,
+      "sceneArtworkSvg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 540'>...transparent scenery silhouette & light gradients...</svg>"
     }
   ]
 }`;
@@ -695,8 +792,8 @@ Return ONLY valid JSON with exact keys:
     }
     parts.push({
       text: sourceImage
-        ? `Direct an Image-to-Video animated film starring this attached image for: "${prompt}". Omit sceneArtworkSvg when animating the photo directly.`
-        : `Direct an original multi-scene AI video with custom SVG artwork per scene for: "${prompt}"`,
+        ? `Direct an Image-to-Video animated film starring this attached image for: "${prompt}". Set animatedSubject to "none" and omit sceneArtworkSvg when animating the photo directly.`
+        : `Direct an accurate, realistic multi-plane animated AI video tailored specifically to: "${prompt}"`,
     });
 
     const response = await withTimeout(
@@ -709,7 +806,7 @@ Return ONLY valid JSON with exact keys:
           responseMimeType: 'application/json',
         },
       }),
-      6800,
+      10500,
       'Video generator timeout'
     );
 
@@ -727,6 +824,10 @@ Return ONLY valid JSON with exact keys:
     const validStyles = new Set(['orbits', 'wave', 'bars', 'grid', 'particles', 'rocket', 'aurora', 'cosmos', 'cityscape', 'neural']);
     const validCams = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'ken-burns']);
     const validMoods = new Set(['cinematic', 'upbeat', 'ambient', 'cyber', 'inspiring']);
+    const validActors = new Set(['car', 'rocket', 'astronaut', 'plane', 'drone', 'whale', 'runner', 'birds', 'robot', 'earth-orbit', 'product-hero', 'neural-core', 'waterfall', 'train', 'none', 'auto']);
+    const validWeather = new Set(['none', 'rain', 'snow', 'embers', 'stars', 'pollen', 'speedlines']);
+    const validTime = new Set(['auto', 'sunrise', 'day', 'golden-hour', 'sunset', 'night']);
+    const validTrans = new Set(['dissolve', 'cut', 'fade-black', 'slide-left', 'zoom-blur']);
     const paletteAccents: Record<string, string> = {
       cyan: '#22d3ee',
       emerald: '#34d399',
@@ -746,6 +847,9 @@ Return ONLY valid JSON with exact keys:
             : sourceImage
             ? undefined
             : buildTopicSceneSvg(`${prompt} ${sc.headline || ''}`, idx, paletteAccents[pal] || '#22d3ee');
+          const fallbackActor = sourceImage ? 'none' : detectServerActor(`${prompt} ${sc.headline || ''} ${sc.caption || ''}`);
+          const fallbackWeather = detectServerWeather(`${prompt} ${sc.caption || ''}`);
+          const fallbackTime = detectServerTimeOfDay(`${prompt} ${sc.caption || ''}`);
           return {
             title: String(sc.title || `Scene 0${idx + 1}`),
             headline: String(sc.headline || `Scene ${idx + 1}`).slice(0, 60),
@@ -761,6 +865,13 @@ Return ONLY valid JSON with exact keys:
             cameraMotion: validCams.has(sc.cameraMotion)
               ? sc.cameraMotion
               : (['zoom-in', 'pan-right', 'ken-burns', 'zoom-out', 'pan-left'][idx % 5] as any),
+            animatedSubject: validActors.has(sc.animatedSubject) ? sc.animatedSubject : fallbackActor,
+            weatherFx: validWeather.has(sc.weatherFx) ? sc.weatherFx : fallbackWeather,
+            timeOfDay: validTime.has(sc.timeOfDay) ? sc.timeOfDay : fallbackTime,
+            parallaxDepth: Math.min(2.0, Math.max(0.4, Number(sc.parallaxDepth) || 1.2)),
+            motionIntensity: Math.min(2.0, Math.max(0.3, Number(sc.motionIntensity) || 1.1)),
+            transition: validTrans.has(sc.transition) ? sc.transition : (idx === 0 ? 'dissolve' : (['dissolve', 'slide-left', 'zoom-blur', 'fade-black'][idx % 4] as any)),
+            transitionSec: Math.min(1.2, Math.max(0.2, Number(sc.transitionSec) || 0.55)),
             ...(rawSvg ? { sceneArtworkSvg: rawSvg } : {}),
           };
         })
@@ -775,7 +886,7 @@ Return ONLY valid JSON with exact keys:
       : validMoods.has(parsed?.mood)
       ? parsed.mood
       : defaultMood;
-    const validGrades = new Set(['natural', 'kodak-film', 'teal-orange', 'noir-contrast']);
+    const validGrades = new Set(['natural', 'kodak-film', 'teal-orange', 'noir-contrast', 'warm-sunset', 'cyber-neon']);
     return {
       title: String(parsed?.title || prompt.slice(0, 48)),
       aspectRatio: parsed?.aspectRatio === '9:16' ? '9:16' : parsed?.aspectRatio === '1:1' ? '1:1' : defaultAspect,
@@ -786,6 +897,7 @@ Return ONLY valid JSON with exact keys:
         ? 'teal-orange'
         : 'kodak-film',
       hudMode: 'cinema' as const,
+      fps: Number(parsed?.fps) === 60 ? 60 : /\b(60\s*fps|race|racing|supercar|speed|drone|jet|rocket)\b/i.test(prompt) ? 60 : 30,
       directorNotes: String(parsed?.directorNotes || `Directed by ASSF AI Cinema (${todayStr})`),
       ...(sourceImage ? { sourceImage } : {}),
       scenes,
@@ -2457,31 +2569,46 @@ app.post('/api/assf/video/extend', async (req: Request, res: Response) => {
     const n1 = baseCount + 1;
     const n2 = baseCount + 2;
     const focus = String(extensionPrompt || projectTitle).slice(0, 60);
+    const actor = detectServerActor(focus);
+    const weather = detectServerWeather(focus);
+    const timeOfDay = detectServerTimeOfDay(focus);
     return [
       {
-        title: `Scene 0${n1} · Continuation`,
-        headline: 'Next Breakthrough',
-        caption: `Continuing ${focus} with kinetic depth and precision.`,
-        metricBadge: 'EXTENDED',
-        voiceover: `Continuing ${projectTitle}, revealing deeper impact and next-stage progress.`,
-        subtitle: `Chapter ${n1}: Next Breakthrough`,
+        title: `Scene 0${n1} · Next Chapter`,
+        headline: 'Evolving Horizon',
+        caption: `Continuing ${focus} with shifting twilight depth and kinetic motion.`,
+        metricBadge: 'CHAPTER II',
+        voiceover: `Continuing ${projectTitle}, stepping deeper into light and motion.`,
+        subtitle: `Chapter ${n1}: ${focus.slice(0, 42)}`,
         durationSec: 4,
         palette: 'rose' as const,
         visualStyle: 'aurora' as const,
         cameraMotion: 'pan-left' as const,
+        animatedSubject: actor,
+        weatherFx: weather,
+        timeOfDay,
+        parallaxDepth: 1.25,
+        motionIntensity: 1.15,
+        transition: 'dissolve' as const,
         sceneArtworkSvg: buildTopicSceneSvg(focus, n1, '#fb7185'),
       },
       {
-        title: `Scene 0${n2} · Finale`,
-        headline: 'Future Unlocked',
-        caption: 'Export full HD .WebM video or customize scenes anytime.',
+        title: `Scene 0${n2} · Closing Shot`,
+        headline: 'Enduring Vision',
+        caption: 'Sweeping pull-back reveal across the horizon glow.',
         metricBadge: 'FINALE',
-        voiceover: `Thank you for exploring ${projectTitle}. The future is ready.`,
-        subtitle: `${projectTitle} · Ready to share`,
+        voiceover: `${projectTitle} — closing sequence.`,
+        subtitle: `${projectTitle} · Closing sequence`,
         durationSec: 4,
         palette: 'gold' as const,
         visualStyle: 'cosmos' as const,
         cameraMotion: 'zoom-out' as const,
+        animatedSubject: actor,
+        weatherFx: weather,
+        timeOfDay: 'sunset',
+        parallaxDepth: 1.1,
+        motionIntensity: 1.0,
+        transition: 'fade-black' as const,
         sceneArtworkSvg: buildTopicSceneSvg(focus, n2, '#facc15'),
       },
     ];
@@ -2568,6 +2695,7 @@ app.post('/api/assf/video/edit', async (req: Request, res: Response) => {
       mood: project.mood || 'cinematic',
       colorGrade: project.colorGrade || 'kodak-film',
       hudMode: project.hudMode || 'cinema',
+      fps: project.fps || 30,
       colorSettings: project.colorSettings || {
         brightness: 100,
         contrast: 104,
@@ -2592,6 +2720,10 @@ app.post('/api/assf/video/edit', async (req: Request, res: Response) => {
         transition: sc.transition || 'dissolve',
         transitionSec: sc.transitionSec ?? 0.55,
         motionIntensity: sc.motionIntensity ?? 1.0,
+        animatedSubject: sc.animatedSubject || 'auto',
+        weatherFx: sc.weatherFx || 'none',
+        timeOfDay: sc.timeOfDay || 'auto',
+        parallaxDepth: sc.parallaxDepth ?? 1.15,
       })),
     };
 
@@ -2610,6 +2742,9 @@ Allowed palette: "cyan" | "emerald" | "amber" | "violet" | "rose" | "gold"
 Allowed visualStyle: "orbits" | "wave" | "bars" | "grid" | "particles" | "rocket" | "aurora" | "cosmos" | "cityscape" | "neural"
 Allowed cameraMotion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "ken-burns"
 Allowed transition: "dissolve" | "cut" | "fade-black" | "slide-left" | "zoom-blur"
+Allowed animatedSubject: "auto" | "car" | "rocket" | "astronaut" | "plane" | "drone" | "whale" | "runner" | "birds" | "robot" | "earth-orbit" | "product-hero" | "neural-core" | "waterfall" | "train" | "none"
+Allowed weatherFx: "none" | "rain" | "snow" | "embers" | "stars" | "pollen" | "speedlines"
+Allowed timeOfDay: "auto" | "sunrise" | "day" | "golden-hour" | "sunset" | "night"
 
 Return ONLY valid JSON matching:
 {
@@ -2619,6 +2754,7 @@ Return ONLY valid JSON matching:
   "mood": "cinematic",
   "colorGrade": "kodak-film",
   "hudMode": "cinema",
+  "fps": 30,
   "colorSettings": { "brightness": 100, "contrast": 104, "saturation": 108, "warmth": 0, "grain": 38, "vignette": 48, "atmosphere": 100 },
   "regenerateArtworkIndices": [0],
   "scenes": [
@@ -2633,6 +2769,10 @@ Return ONLY valid JSON matching:
       "palette": "cyan",
       "visualStyle": "aurora",
       "cameraMotion": "zoom-in",
+      "animatedSubject": "car",
+      "weatherFx": "rain",
+      "timeOfDay": "night",
+      "parallaxDepth": 1.2,
       "transition": "dissolve",
       "transitionSec": 0.55,
       "motionIntensity": 1.0
@@ -2643,7 +2783,7 @@ Return ONLY valid JSON matching:
           responseMimeType: 'application/json',
         },
       }),
-      6800,
+      8500,
       'Video editor copilot timeout'
     );
 
@@ -2658,6 +2798,9 @@ Return ONLY valid JSON matching:
     const validStyles = new Set(['orbits', 'wave', 'bars', 'grid', 'particles', 'rocket', 'aurora', 'cosmos', 'cityscape', 'neural']);
     const validCams = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'ken-burns']);
     const validTrans = new Set(['dissolve', 'cut', 'fade-black', 'slide-left', 'zoom-blur']);
+    const validActors = new Set(['auto', 'car', 'rocket', 'astronaut', 'plane', 'drone', 'whale', 'runner', 'birds', 'robot', 'earth-orbit', 'product-hero', 'neural-core', 'waterfall', 'train', 'none']);
+    const validWeather = new Set(['none', 'rain', 'snow', 'embers', 'stars', 'pollen', 'speedlines']);
+    const validTime = new Set(['auto', 'sunrise', 'day', 'golden-hour', 'sunset', 'night']);
     const regenSet = new Set<number>(Array.isArray(parsed?.regenerateArtworkIndices) ? parsed.regenerateArtworkIndices : []);
     const paletteAccents: Record<string, string> = {
       cyan: '#22d3ee',
@@ -2673,6 +2816,16 @@ Return ONLY valid JSON matching:
       return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
     };
 
+    const explicitActorInCmd = /\b(car|supercar|rocket|spaceship|astronaut|plane|jet|drone|quadcopter|whale|runner|birds|robot|earth|satellite|product|earbuds|neural|waterfall|train)\b/i.test(instruction)
+      ? detectServerActor(instruction)
+      : null;
+    const explicitWeatherInCmd = /\b(rain|storm|snow|blizzard|ember|fire|speed\s*line|stars|pollen|clear)\b/i.test(instruction)
+      ? (/\bclear\b/i.test(instruction) ? 'none' : detectServerWeather(instruction))
+      : null;
+    const explicitTimeInCmd = /\b(sunrise|dawn|daylight|golden\s*hour|sunset|dusk|night|midnight)\b/i.test(instruction)
+      ? detectServerTimeOfDay(instruction)
+      : null;
+
     const incomingScenes = Array.isArray(parsed?.scenes) && parsed.scenes.length > 0 ? parsed.scenes : project.scenes;
     const mergedScenes = incomingScenes.map((sc: any, i: number) => {
       const orig = project.scenes[i] || project.scenes[0] || {};
@@ -2683,6 +2836,16 @@ Return ONLY valid JSON matching:
       const sceneArtworkSvg = shouldRegenSvg
         ? buildTopicSceneSvg(`${parsed?.title || project.title} ${headline} ${caption}`, i, paletteAccents[pal] || '#22d3ee')
         : orig.sceneArtworkSvg;
+
+      const resolvedActor = validActors.has(sc?.animatedSubject) && (!explicitActorInCmd || sc?.animatedSubject === explicitActorInCmd)
+        ? sc.animatedSubject
+        : explicitActorInCmd || orig.animatedSubject || 'auto';
+      const resolvedWeather = validWeather.has(sc?.weatherFx) && (!explicitWeatherInCmd || sc?.weatherFx === explicitWeatherInCmd)
+        ? sc.weatherFx
+        : explicitWeatherInCmd || orig.weatherFx || 'pollen';
+      const resolvedTime = validTime.has(sc?.timeOfDay) && (!explicitTimeInCmd || sc?.timeOfDay === explicitTimeInCmd)
+        ? sc.timeOfDay
+        : explicitTimeInCmd || orig.timeOfDay || 'auto';
 
       return {
         ...orig,
@@ -2696,6 +2859,10 @@ Return ONLY valid JSON matching:
         palette: pal,
         visualStyle: validStyles.has(sc?.visualStyle) ? sc.visualStyle : orig.visualStyle || 'aurora',
         cameraMotion: validCams.has(sc?.cameraMotion) ? sc.cameraMotion : orig.cameraMotion || 'ken-burns',
+        animatedSubject: resolvedActor,
+        weatherFx: resolvedWeather,
+        timeOfDay: resolvedTime,
+        parallaxDepth: clamp(sc?.parallaxDepth, 0.4, 2.0, orig.parallaxDepth ?? 1.2),
         transition: validTrans.has(sc?.transition) ? sc.transition : orig.transition || 'dissolve',
         transitionSec: clamp(sc?.transitionSec, 0.2, 1.2, orig.transitionSec ?? 0.55),
         motionIntensity: clamp(sc?.motionIntensity, 0.3, 2.0, orig.motionIntensity ?? 1.0),
@@ -2705,6 +2872,13 @@ Return ONLY valid JSON matching:
 
     const cs = parsed?.colorSettings || {};
     const origCs = project.colorSettings || {};
+
+    const detectedFps =
+      Number(parsed?.fps) === 60 || /\b60\s*fps\b/i.test(instruction)
+        ? 60
+        : Number(parsed?.fps) === 30 || /\b30\s*fps\b/i.test(instruction)
+        ? 30
+        : project.fps || 30;
 
     res.json({
       status: 'success',
@@ -2716,6 +2890,7 @@ Return ONLY valid JSON matching:
         mood: validMoods.has(parsed?.mood) ? parsed.mood : project.mood || 'cinematic',
         colorGrade: validGrades.has(parsed?.colorGrade) ? parsed.colorGrade : project.colorGrade || 'kodak-film',
         hudMode: validHuds.has(parsed?.hudMode) ? parsed.hudMode : project.hudMode || 'cinema',
+        fps: detectedFps,
         colorSettings: {
           brightness: clamp(cs.brightness, 70, 130, origCs.brightness ?? 100),
           contrast: clamp(cs.contrast, 75, 140, origCs.contrast ?? 104),
@@ -2729,10 +2904,53 @@ Return ONLY valid JSON matching:
       },
     });
   } catch (err: unknown) {
-    console.error('AI Video Editor Copilot error:', err);
-    res.status(502).json({
-      error: 'AI Video Editor Copilot unavailable',
-      details: err instanceof Error ? err.message : String(err),
+    console.warn('AI Video Editor Copilot fallback triggered:', err instanceof Error ? err.message : String(err));
+    const lower = instruction.toLowerCase();
+    const nextAspect = /\b(9:16|vertical|reel|reels|tiktok|short|portrait)\b/.test(lower)
+      ? '9:16'
+      : /\b(1:1|square|instagram)\b/.test(lower)
+      ? '1:1'
+      : /\b(16:9|widescreen|youtube|landscape)\b/.test(lower)
+      ? '16:9'
+      : project.aspectRatio || '16:9';
+    const nextGrade = /\b(teal|orange|blockbuster)\b/.test(lower)
+      ? 'teal-orange'
+      : /\b(noir|b&w|black and white|monochrome)\b/.test(lower)
+      ? 'noir-contrast'
+      : /\b(sunset|warm|golden)\b/.test(lower)
+      ? 'warm-sunset'
+      : /\b(cyber|neon|synth)\b/.test(lower)
+      ? 'cyber-neon'
+      : project.colorGrade || 'kodak-film';
+    const nextFps = /\b60\s*fps\b/.test(lower) ? 60 : /\b30\s*fps\b/.test(lower) ? 30 : project.fps || 30;
+    const nextActor = /\b(car|supercar|rocket|spaceship|astronaut|plane|jet|drone|quadcopter|whale|runner|birds|robot|earth|satellite|product|earbuds|neural|waterfall|train)\b/.test(lower)
+      ? detectServerActor(instruction)
+      : undefined;
+    const nextWeather = /\b(rain|storm|snow|blizzard|ember|fire|speed\s*line|stars|pollen|clear)\b/.test(lower)
+      ? (/\bclear\b/.test(lower) ? 'none' : detectServerWeather(instruction))
+      : undefined;
+    const nextTime = /\b(sunrise|dawn|daylight|golden\s*hour|sunset|dusk|night|midnight)\b/.test(lower)
+      ? detectServerTimeOfDay(instruction)
+      : undefined;
+
+    res.json({
+      status: 'success',
+      summary: 'Applied AI animation, weather, FPS & grade directives.',
+      project: {
+        ...project,
+        aspectRatio: nextAspect,
+        colorGrade: nextGrade,
+        fps: nextFps,
+        scenes: project.scenes.map((sc: any) => ({
+          ...sc,
+          ...(nextActor ? { animatedSubject: nextActor } : {}),
+          ...(nextWeather ? { weatherFx: nextWeather } : {}),
+          ...(nextTime ? { timeOfDay: nextTime } : {}),
+          ...(/\b(fast|punchy|quick|action|reel)\b/.test(lower)
+            ? { durationSec: Math.max(2.5, (sc.durationSec || 4) * 0.75), transition: 'zoom-blur', motionIntensity: 1.45 }
+            : {}),
+        })),
+      },
     });
   }
 });

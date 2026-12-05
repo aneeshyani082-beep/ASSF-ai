@@ -185,6 +185,32 @@ export type VideoColorGrade =
 export type VideoHudMode = 'cinema' | 'editorial' | 'clean';
 export type VideoAspectRatio = '16:9' | '9:16' | '1:1';
 export type VideoTransition = 'dissolve' | 'cut' | 'fade-black' | 'slide-left' | 'zoom-blur';
+export type VideoActorType =
+  | 'auto'
+  | 'car'
+  | 'rocket'
+  | 'astronaut'
+  | 'plane'
+  | 'drone'
+  | 'whale'
+  | 'runner'
+  | 'birds'
+  | 'robot'
+  | 'earth-orbit'
+  | 'product-hero'
+  | 'neural-core'
+  | 'waterfall'
+  | 'train'
+  | 'none';
+export type VideoWeatherType =
+  | 'none'
+  | 'rain'
+  | 'snow'
+  | 'embers'
+  | 'stars'
+  | 'pollen'
+  | 'speedlines';
+export type VideoTimeOfDay = 'auto' | 'sunrise' | 'day' | 'golden-hour' | 'sunset' | 'night';
 
 export interface VideoColorSettings {
   brightness: number; // 70 - 130 (default 100)
@@ -208,6 +234,10 @@ export interface VideoScene {
   visualStyle?: VideoVisualStyle;
   cameraMotion?: VideoCameraMotion;
   motionIntensity?: number; // 0.3 - 2.0 (default 1.0)
+  parallaxDepth?: number; // 0.4 - 2.0 (default 1.1)
+  animatedSubject?: VideoActorType;
+  weatherFx?: VideoWeatherType;
+  timeOfDay?: VideoTimeOfDay;
   transition?: VideoTransition;
   transitionSec?: number; // 0.2 - 1.2 (default 0.55)
   sceneArtworkSvg?: string;

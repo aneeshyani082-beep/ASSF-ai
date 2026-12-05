@@ -207,6 +207,7 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
     try {
       const url = await renderProjectToWebmBlob(effectiveProject, aspect, setExportPct, {
         resolution,
+        fps: effectiveProject.fps || 30,
         showSubtitles,
         hudMode,
         colorGrade,
