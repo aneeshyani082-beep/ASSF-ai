@@ -68,7 +68,9 @@ import {
   Save,
   X,
   Film,
+  Maximize2,
 } from 'lucide-react';
+import { FullscreenVideoModal } from './FullscreenVideoModal';
 
 interface VideoEditorProProps {
   isAirGapped: boolean;
@@ -210,6 +212,7 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
   const [exportPct, setExportPct] = useState<number>(0);
   const [exportedWebmUrl, setExportedWebmUrl] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [isFullscreenOpen, setIsFullscreenOpen] = useState<boolean>(false);
 
   // Copilot / Generator State
   const [aiDirectorPrompt, setAiDirectorPrompt] = useState<string>(
@@ -945,12 +948,64 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
   };
 
   const handleSaveExportToGallery = async () => {
-    if (!exportedWebmUrl) return;
-    const res = await fetch(exportedWebmUrl);
+    let url = exportedWebmUrl;
+    if (!url) {
+      if (isExporting) return;
+      setIsPlaying(false);
+      setIsExporting(true);
+      setExportPct(0);
+      sound.playFlashTick();
+      try {
+        url = await renderProjectToWebmBlob(project, aspect, setExportPct, {
+          resolution,
+          fps: project.fps || 30,
+          showSubtitles,
+          hudMode,
+          colorGrade,
+          musicVolume: project.musicVolume ?? 0.7,
+        });
+        if (url) setExportedWebmUrl(url);
+      } finally {
+        setIsExporting(false);
+      }
+    }
+    if (!url) return;
+    const res = await fetch(url);
     const blob = await res.blob();
     const mode = await saveMediaToGalleryOrFile(blob, `${slugTitle}.webm`, project.title, true);
     showToast(mode === 'shared-gallery' ? 'Sent .WebM video to Gallery / Photos' : `Downloaded ${slugTitle}.webm`);
     sound.playOtaSuccess();
+  };
+
+  const handleOneClickDownloadVideo = async () => {
+    if (isExporting) return;
+    let url = exportedWebmUrl;
+    if (!url) {
+      setIsPlaying(false);
+      setIsExporting(true);
+      setExportPct(0);
+      sound.playFlashTick();
+      try {
+        url = await renderProjectToWebmBlob(project, aspect, setExportPct, {
+          resolution,
+          fps: project.fps || 30,
+          showSubtitles,
+          hudMode,
+          colorGrade,
+          musicVolume: project.musicVolume ?? 0.7,
+        });
+        if (url) setExportedWebmUrl(url);
+      } finally {
+        setIsExporting(false);
+      }
+    }
+    if (!url) return;
+    const res = await fetch(url);
+    const blob = await res.blob();
+    triggerBlobDownload(blob, `${slugTitle}.webm`);
+    sound.playOtaSuccess();
+    showToast(`Downloaded ${slugTitle}.webm`);
+    onLogActivity?.(`Downloaded Pro Video "${project.title}" (${resolution})`, 'engineering');
   };
 
   const handleCapturePngFrame = async () => {
@@ -1121,34 +1176,49 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
 
           <button
             type="button"
+            onClick={() => {
+              setIsPlaying(false);
+              setIsFullscreenOpen(true);
+              sound.playFlashTick();
+            }}
+            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-cyan-500/50 hover:border-cyan-400 text-cyan-300 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            title="Watch in Full Home Screen"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span>Full Screen</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportVideo}
             disabled={isExporting}
-            className="px-3.5 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 disabled:opacity-50 text-slate-950 font-semibold text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="px-3 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 disabled:opacity-50 text-slate-950 font-semibold text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Video className="w-3.5 h-3.5" />
             <span>{isExporting ? `Rendering ${exportPct}%` : `Export ${resolution}`}</span>
           </button>
 
-          {exportedWebmUrl && (
-            <>
-              <button
-                type="button"
-                onClick={handleSaveExportToGallery}
-                className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-                <span>Save to Gallery</span>
-              </button>
-              <a
-                href={exportedWebmUrl}
-                download={`${slugTitle}.webm`}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-emerald-500/60 text-emerald-300 text-xs font-medium flex items-center gap-1 whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>.WebM</span>
-              </a>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={handleOneClickDownloadVideo}
+            disabled={isExporting}
+            className="px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-slate-950 font-semibold text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            title="Render and download video (.WebM)"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{isExporting ? `Wait ${exportPct}%` : 'Download Video'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSaveExportToGallery}
+            disabled={isExporting}
+            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-emerald-500/60 hover:border-emerald-400 disabled:opacity-50 text-emerald-300 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            title="Save video to Gallery / Photos"
+          >
+            <Smartphone className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Gallery</span>
+          </button>
         </div>
       </div>
 
@@ -1233,20 +1303,53 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
             </div>
           </div>
 
-          {/* Monitor Viewport */}
+          {/* Monitor Viewport (Click to Watch in Full Home Screen) */}
           <div className="bg-black/70 border border-slate-800 rounded-lg p-3 flex items-center justify-center min-h-[300px] sm:min-h-[380px]">
             {exportedWebmUrl ? (
-              <video
-                src={exportedWebmUrl}
-                controls
-                autoPlay
-                className="max-h-[400px] w-auto rounded border border-emerald-500/50"
-              />
+              <div className="flex flex-col items-center gap-2">
+                <video
+                  src={exportedWebmUrl}
+                  controls
+                  autoPlay
+                  className="max-h-[400px] w-auto rounded border border-emerald-500/50"
+                />
+                <button
+                  type="button"
+                  onClick={() => setIsFullscreenOpen(true)}
+                  className="text-[11px] text-cyan-300 hover:text-cyan-200 flex items-center gap-1"
+                >
+                  <Maximize2 className="w-3 h-3" />
+                  <span>Watch Master in Full Home Screen</span>
+                </button>
+              </div>
             ) : (
-              <canvas
-                ref={canvasRef}
-                className="max-h-[400px] w-auto rounded border border-slate-800"
-              />
+              <div
+                onClick={() => {
+                  setIsPlaying(false);
+                  setIsFullscreenOpen(true);
+                  sound.playFlashTick();
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsPlaying(false);
+                    setIsFullscreenOpen(true);
+                  }
+                }}
+                title="Click to watch in Full Home Screen"
+                className="relative group cursor-pointer rounded overflow-hidden"
+              >
+                <canvas
+                  ref={canvasRef}
+                  className="max-h-[400px] w-auto rounded border border-slate-800 group-hover:border-cyan-400/70 transition-colors"
+                />
+                <div className="pointer-events-none absolute top-2.5 right-2.5 px-2.5 py-1 rounded-md bg-slate-950/80 border border-slate-700/80 text-[11px] font-medium text-cyan-300 flex items-center gap-1.5 opacity-85 group-hover:opacity-100 group-hover:border-cyan-400 transition-all">
+                  <Maximize2 className="w-3 h-3" />
+                  <span>Click for Full Screen</span>
+                </div>
+              </div>
             )}
           </div>
 
@@ -1646,9 +1749,15 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
                       <option value="birds">Migrating Bird Flock</option>
                       <option value="robot">Cybernetic AI Robot</option>
                       <option value="earth-orbit">Orbital Satellite Horizon</option>
+                      <option value="lion-cat">Wildlife Feline / Quadruped</option>
+                      <option value="dragon">Soaring Dragon &amp; Flame</option>
+                      <option value="fireworks">Aerial Fireworks Show</option>
+                      <option value="volcano">Erupting Volcano &amp; Magma</option>
+                      <option value="dancer">Concert / Stage Performer</option>
                       <option value="product-hero">Floating Hardware Showcase</option>
                       <option value="neural-core">3D Rotating Neural Core</option>
                       <option value="waterfall">Cascading Waterfall &amp; Mist</option>
+                      <option value="custom-svg">Custom AI Actor Sprite (SVG)</option>
                       <option value="none">None (Artwork / Photo Only)</option>
                     </select>
                   </div>
@@ -2257,6 +2366,21 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
           </div>
         </div>
       </div>
+
+      <FullscreenVideoModal
+        project={project}
+        isOpen={isFullscreenOpen}
+        onClose={() => setIsFullscreenOpen(false)}
+        initialTimeSec={playheadRef.current}
+        initialAutoPlay={true}
+        aspectRatio={aspect}
+        colorGrade={colorGrade}
+        hudMode={hudMode}
+        showSubtitles={showSubtitles}
+        resolution={resolution}
+        exportedWebmUrl={exportedWebmUrl}
+        onWebmRendered={(url) => setExportedWebmUrl(url)}
+      />
     </div>
   );
 };

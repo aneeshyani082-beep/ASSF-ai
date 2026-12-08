@@ -32,6 +32,11 @@ import {
   GadgetCommand,
   SUPPORTED_LANGUAGES,
 } from '../types/edge';
+import {
+  AssfCheatCodeMode,
+  CHEAT_CODE_PROFILES,
+  parseCheatCodeInput,
+} from '../utils/cheatCodes';
 import { sound } from '../services/soundEffects';
 import { downloadAnswerPdf, printAnswerHtml } from '../services/pdfExport';
 import {
@@ -190,6 +195,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   const [useFrontierSolver, setUseFrontierSolver] = useState(true);
   const [useLiveSearch, setUseLiveSearch] = useState(true);
   const [reasoningDepth, setReasoningDepth] = useState<'fast' | 'balanced' | 'deep' | 'ultra'>('fast');
+  const [activeCheatCode, setActiveCheatCode] = useState<AssfCheatCodeMode>('default');
   const [flashSyncToast, setFlashSyncToast] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<PromptCategory>('all');
 
@@ -529,6 +535,10 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     const reqStartMs = performance.now();
     sound.playFlashTick();
 
+    const parsedCheat = parseCheatCodeInput(query.trim(), activeCheatCode);
+    const resolvedCheatMode: AssfCheatCodeMode = parsedCheat.mode;
+    const cleanPromptForQuery = parsedCheat.cleanPrompt;
+
     const userMsg: ChatMessage = {
       id: `usr-${Date.now()}`,
       sender: 'user',
@@ -537,6 +547,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
         (imageToSend
           ? 'Analyze this attached photo / camera snapshot'
           : `Analyze attached file "${docToSend?.name}"`),
+      cheatCodeMode: resolvedCheatMode !== 'default' ? resolvedCheatMode : undefined,
       image: imageToSend || undefined,
       attachedFileName: docToSend?.name,
       timestamp: new Date().toLocaleTimeString(),
@@ -547,16 +558,46 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     setAttachedImage(null);
     setAttachedFile(null);
 
+    // Handle standalone cheat-code switches (/act, /tech1.0, /hnpf, /reset) without network delay
+    if (parsedCheat.isSwitchOnly && !imageToSend && !docToSend) {
+      setActiveCheatCode(resolvedCheatMode);
+      const profile = CHEAT_CODE_PROFILES[resolvedCheatMode];
+      const switchNotice =
+        resolvedCheatMode === 'default'
+          ? 'Cheat code cleared — Balanced ASSF mode active for subsequent messages.'
+          : `Cheat code ${profile.command} locked (${profile.shortBadge}).\n${profile.description}\nSend any prompt now, or send /reset to return to Balanced mode.`;
+      const switchMsg: ChatMessage = {
+        id: `chip-mode-${Date.now()}`,
+        sender: 'chip',
+        text: switchNotice,
+        cheatCodeMode: resolvedCheatMode !== 'default' ? resolvedCheatMode : undefined,
+        toolsUsed: [profile.shortBadge],
+        timestamp: new Date().toLocaleTimeString(),
+      };
+      setMessagesForActiveMember((prev) => [...prev, switchMsg]);
+      sound.playOtaSuccess();
+      setUartLog((prev) => [
+        ...prev.slice(-15),
+        `[UART:115200] CHEAT_MODE_LOCKED: ${profile.shortBadge}`,
+      ]);
+      return;
+    }
+
+    const activeCleanText = cleanPromptForQuery || query.trim();
+
     // Ultra-fast client instant path (<2ms) for creator info & pure math when no files/images attached
-    if (!imageToSend && !docToSend && query.trim()) {
-      const instantLocal = tryInstantLocalFastPath(query);
+    if (!imageToSend && !docToSend && activeCleanText) {
+      const instantLocal = tryInstantLocalFastPath(activeCleanText);
       if (instantLocal) {
         const latencyMs = Number(Math.max(0.8, performance.now() - reqStartMs).toFixed(1));
+        const modeBadge =
+          resolvedCheatMode !== 'default' ? [CHEAT_CODE_PROFILES[resolvedCheatMode].shortBadge] : [];
         const chipMsg: ChatMessage = {
           id: `chip-${Date.now()}`,
           sender: 'chip',
           text: instantLocal.text,
-          toolsUsed: instantLocal.toolsUsed,
+          cheatCodeMode: resolvedCheatMode !== 'default' ? resolvedCheatMode : undefined,
+          toolsUsed: Array.from(new Set([...modeBadge, ...instantLocal.toolsUsed])),
           timestamp: new Date().toLocaleTimeString(),
           telemetry: {
             latencyMs,
@@ -585,11 +626,11 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
 
     setUartLog((prev) => [
       ...prev.slice(-15),
-      `[UART:115200] SUB_AI[${activeMember.subAiName}] RX: "${(query || docToSend?.name || 'Photo').slice(0, 32)}..." (${reasoningDepth.toUpperCase()})`,
+      `[UART:115200] SUB_AI[${activeMember.subAiName}] RX: "${(activeCleanText || docToSend?.name || 'Photo').slice(0, 32)}..." (${reasoningDepth.toUpperCase()}${resolvedCheatMode !== 'default' ? ` | ${resolvedCheatMode}` : ''})`,
     ]);
 
     // Carry topic context cleanly on short visual refinement follow-ups ("make it more realistic the video")
-    const rawTrimmed = query.trim();
+    const rawTrimmed = activeCleanText;
     const isVisualRefinement =
       rawTrimmed.length > 0 &&
       rawTrimmed.length < 72 &&
@@ -608,7 +649,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
 
     // Connected Streaming Frontier Reasoning & Autonomous Multi-Tool Execution
     if (!isAirGapped && (useFrontierSolver || imageToSend || docToSend)) {
-      const normalizedOnlineKey = `${effectiveQuery.toLowerCase().trim().replace(/\s+/g, ' ')}|${selectedLangCode}|${reasoningDepth}|${useLiveSearch ? 1 : 0}`;
+      const normalizedOnlineKey = `${effectiveQuery.toLowerCase().trim().replace(/\s+/g, ' ')}|${selectedLangCode}|${reasoningDepth}|${useLiveSearch ? 1 : 0}|${resolvedCheatMode}`;
       const canUseClientCache = !isVisualRefinement && !imageToSend && !docToSend && effectiveQuery.length > 0 && messages.length <= 4;
       const clientHit = canUseClientCache ? sessionCacheRef.current.get(normalizedOnlineKey) : undefined;
       if (clientHit && Date.now() - clientHit.cachedAtMs < clientHit.ttlMs) {
@@ -617,6 +658,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           ...clientHit.message,
           id: `chip-${Date.now()}`,
           timestamp: new Date().toLocaleTimeString(),
+          cheatCodeMode: resolvedCheatMode !== 'default' ? resolvedCheatMode : undefined,
           toolsUsed: Array.from(new Set(['Session Cache (<1ms)', ...(clientHit.message.toolsUsed || [])])),
           telemetry: clientHit.message.telemetry
             ? { ...clientHit.message.telemetry, latencyMs }
@@ -637,6 +679,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           id: streamMsgId,
           sender: 'chip',
           text: '',
+          cheatCodeMode: resolvedCheatMode !== 'default' ? resolvedCheatMode : undefined,
           isStreaming: true,
           timestamp: new Date().toLocaleTimeString(),
         },
@@ -671,6 +714,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
             conversationHistory: messages.slice(-6),
             useLiveSearch,
             reasoningDepth,
+            cheatCodeMode: resolvedCheatMode,
           }),
         });
 
@@ -761,7 +805,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
               response: solutionText,
               category: cat,
             });
-            if (!isVisualRefinement && effectiveQuery.trim() && !imageToSend && !docToSend) {
+            if (!isVisualRefinement && effectiveQuery.trim() && !imageToSend && !docToSend && resolvedCheatMode === 'default') {
               engine.cacheOnlineSolution(effectiveQuery, solutionText, cat);
             }
             onAiEvolved?.(trigger, solutionText, cat, nextVer);
@@ -819,6 +863,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           id: streamMsgId,
           sender: 'chip',
           text: solutionText,
+          cheatCodeMode: resolvedCheatMode !== 'default' ? resolvedCheatMode : undefined,
           isStreaming: false,
           timestamp: new Date().toLocaleTimeString(),
           toolsUsed: finalTools,
@@ -936,6 +981,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       subAiName: activeMember.subAiName,
       memberName: activeMember.name,
       languageLabel: activeLanguageLabel,
+      cheatCodeMode: resolvedCheatMode,
     });
 
     let finalResponse = offlineBuiltVideo
@@ -973,10 +1019,16 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       finalResponse = gadgetParse.blockedNotices.join('\n') + '\n\n' + finalResponse;
     }
 
+    const offlineModeTools =
+      resolvedCheatMode !== 'default'
+        ? [CHEAT_CODE_PROFILES[resolvedCheatMode].shortBadge, 'On-Chip Offline Synthesis (<2ms)']
+        : ['On-Chip Offline Synthesis (<2ms)'];
+
     const chipMsg: ChatMessage = {
       id: `chip-${Date.now()}`,
       sender: 'chip',
       text: finalResponse,
+      cheatCodeMode: resolvedCheatMode !== 'default' ? resolvedCheatMode : undefined,
       timestamp: new Date().toLocaleTimeString(),
       builtApp: offlineBuiltApp,
       builtVideo: offlineBuiltVideo,
@@ -984,7 +1036,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       builtReport: offlineBuiltReport,
       builtPoster: offlineBuiltPoster,
       builtVisualSvg: offlineBuiltSvg,
-      toolsUsed: ['On-Chip Offline Synthesis (<2ms)'],
+      toolsUsed: offlineModeTools,
       telemetry,
     };
 
@@ -1597,7 +1649,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                 msg.sender === 'user' ? 'items-end' : 'items-start'
               }`}
             >
-              <div className="text-[10px] text-slate-500 mb-1 flex items-center gap-1.5">
+              <div className="text-[10px] text-slate-500 mb-1 flex items-center gap-1.5 flex-wrap">
                 <span>
                   {msg.sender === 'user'
                     ? activeMember.name.toUpperCase()
@@ -1605,6 +1657,19 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                 </span>
                 <span>·</span>
                 <span>{msg.timestamp}</span>
+                {msg.cheatCodeMode && msg.cheatCodeMode !== 'default' && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-semibold tracking-tight ${
+                      msg.cheatCodeMode === 'act'
+                        ? 'bg-sky-500/15 text-sky-300 border border-sky-500/40'
+                        : msg.cheatCodeMode === 'tech1.0'
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-amber-500/15 text-amber-300 border border-amber-500/40'
+                    }`}
+                  >
+                    {CHEAT_CODE_PROFILES[msg.cheatCodeMode].shortBadge}
+                  </span>
+                )}
               </div>
 
               <div
@@ -2073,6 +2138,51 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           </div>
         )}
 
+        {/* Cheat Code Mode Bar (/act, /tech1.0, /hnpf) */}
+        <div className="px-3 py-1.5 bg-slate-900/75 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-slate-400 font-semibold flex items-center gap-1 mr-1">
+              <Terminal className="w-3 h-3 text-cyan-400" />
+              <span>Cheat Codes:</span>
+            </span>
+            {(['default', 'act', 'tech1.0', 'hnpf'] as AssfCheatCodeMode[]).map((modeKey) => {
+              const prof = CHEAT_CODE_PROFILES[modeKey];
+              const isSelected = activeCheatCode === modeKey;
+              const activeColors =
+                modeKey === 'act'
+                  ? 'bg-sky-500/20 text-sky-200 border-sky-400/60'
+                  : modeKey === 'tech1.0'
+                  ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/60'
+                  : modeKey === 'hnpf'
+                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/60'
+                  : 'bg-cyan-500/20 text-cyan-200 border-cyan-500/50';
+              return (
+                <button
+                  key={modeKey}
+                  type="button"
+                  onClick={() => {
+                    sound.playFlashTick();
+                    setActiveCheatCode(modeKey);
+                  }}
+                  title={prof.description}
+                  className={`px-2 py-0.5 rounded border transition-colors whitespace-nowrap font-medium ${
+                    isSelected
+                      ? activeColors
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                  }`}
+                >
+                  {prof.label}
+                </button>
+              );
+            })}
+          </div>
+          <span className="text-[10px] text-slate-500 hidden sm:inline">
+            Type <span className="text-sky-400">/act</span> (accurate),{' '}
+            <span className="text-emerald-400">/tech1.0</span> (coding), or{' '}
+            <span className="text-amber-400">/hnpf</span> (honest pro)
+          </span>
+        </div>
+
         {/* Input Bar with Camera, Photo Upload, Document/Code Upload, Mic, and Send */}
         <div className="p-3 bg-slate-950 border-t border-slate-800 flex items-center gap-2">
           {/* Camera Access Option */}
@@ -2138,7 +2248,13 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                 ? 'Ask anything about this photo...'
                 : attachedFile
                 ? `Ask anything about "${attachedFile.name}"...`
-                : 'Ask, calculate, paste a URL, build an app/report/poster/SVG, or make a video...'
+                : activeCheatCode === 'act'
+                ? '[/act] Accurate mode — enter any query for zero-emotion verified facts...'
+                : activeCheatCode === 'tech1.0'
+                ? '[/tech1.0] Coding mode — ask for production code, debugging, or architecture...'
+                : activeCheatCode === 'hnpf'
+                ? '[/hnpf] Honest Pro mode — ask for candid truth & professional advice...'
+                : 'Ask anything or type /act, /tech1.0, /hnpf before your prompt...'
             }
             className={`flex-1 bg-slate-900 border rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none transition-colors ${
               isListening

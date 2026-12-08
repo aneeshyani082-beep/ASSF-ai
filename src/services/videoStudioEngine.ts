@@ -34,12 +34,17 @@ export const DEFAULT_VIDEO_COLOR_SETTINGS: VideoColorSettings = {
 export function isVideoRequestPrompt(prompt: string): boolean {
   const lower = prompt.toLowerCase();
   const actionVerb =
-    /\b(make|create|build|generate|produce|render|animate|design|craft|direct|shoot|turn)\b/.test(lower);
-  const videoNoun =
-    /\b(video|videos|reel|reels|short|shorts|trailer|commercial|promo video|explainer video|animation|storyboard|clip|cinema|film|movie|motion)\b/.test(
+    /\b(make|create|build|generate|produce|render|animate|design|craft|direct|shoot|turn|show|give|want|need|do|compose|prepare)\b/.test(
       lower
     );
-  const explicitAiVideo = /\b(ai video|original video|text to video|image to video|animate this|realistic the video|realistic video)\b/.test(lower);
+  const videoNoun =
+    /\b(video|videos|reel|reels|short|shorts|trailer|commercial|promo|explainer|animation|animated|cartoon|storyboard|clip|cinema|film|movie|motion|documentary|timelapse|music video)\b/.test(
+      lower
+    );
+  const explicitAiVideo =
+    /\b(ai video|original video|text to video|image to video|animate this|realistic the video|realistic video|video of|video about|video for|movie of|film of|cartoon of|animation of)\b/.test(
+      lower
+    );
   return explicitAiVideo || (actionVerb && videoNoun);
 }
 
@@ -72,20 +77,25 @@ export function detectColorGradeFromMood(mood: VideoMood): VideoColorGrade {
 
 export function detectActorFromPrompt(text: string): VideoActorType {
   const lower = text.toLowerCase();
-  if (/\b(rocket|starship|launch|missile|liftoff|falcon|shuttle|booster)\b/.test(lower)) return 'rocket';
-  if (/\b(astronaut|cosmonaut|spacewalk|mars landing|moon walk|lunar)\b/.test(lower)) return 'astronaut';
-  if (/\b(car|supercar|hypercar|sports car|racing|racecar|ferrari|lamborghini|porsche|tesla|ev|motorcycle|highway|drift)\b/.test(lower)) return 'car';
-  if (/\b(train|bullet train|shinkansen|subway|metro|rail|locomotive)\b/.test(lower)) return 'train';
-  if (/\b(drone|quadcopter|uav|flying car|evtol|air taxi)\b/.test(lower)) return 'drone';
-  if (/\b(airplane|aircraft|jet|fighter jet|plane|aviation|flight|boeing|airbus)\b/.test(lower)) return 'plane';
-  if (/\b(whale|dolphin|shark|marine|underwater|coral|reef|diving|submarine|ocean)\b/.test(lower)) return 'whale';
-  if (/\b(waterfall|cascade|rapids|river|rainforest|jungle)\b/.test(lower)) return 'waterfall';
-  if (/\b(runner|sprint|sprinter|athlete|marathon|jogger|fitness|sport|football|soccer)\b/.test(lower)) return 'runner';
-  if (/\b(bird|eagle|falcon|seagull|flock|meadow|forest|mountain|valley|sunrise|sunset)\b/.test(lower)) return 'birds';
-  if (/\b(robot|android|humanoid|cyborg|mech|robotics|automation)\b/.test(lower)) return 'robot';
-  if (/\b(orbit|earth|satellite|iss|planet|cosmos|galaxy|space)\b/.test(lower)) return 'earth-orbit';
-  if (/\b(earbud|watch|smartwatch|phone|smartphone|laptop|headphone|camera|shoe|perfume|bottle|product|gadget)\b/.test(lower)) return 'product-hero';
-  if (/\b(neural|quantum|chip|silicon|ai core|brain|processor|circuit|matrix|network)\b/.test(lower)) return 'neural-core';
+  if (/\b(rockets?|starships?|launch|missiles?|liftoff|falcon|shuttles?|boosters?)\b/.test(lower)) return 'rocket';
+  if (/\b(astronauts?|cosmonauts?|spacewalk|mars landing|moon walk|lunar)\b/.test(lower)) return 'astronaut';
+  if (/\b(dragons?|phoenix\w*|griffins?|pegasus|butterflies|butterfly|winged)\b/.test(lower)) return 'dragon';
+  if (/\b(volcano(?:es)?|eruptions?|magma|lava|craters?)\b/.test(lower)) return 'volcano';
+  if (/\b(fireworks?|festivals?|diwali|new year|birthdays?|weddings?|celebrations?|carnivals?)\b/.test(lower)) return 'fireworks';
+  if (/\b(lions?|tigers?|cheetahs?|leopards?|panthers?|cats?|kittens?|dogs?|puppies|wolves|wolf|fox(?:es)?|horses?|deer|elephants?|safari|wildlife|animals?)\b/.test(lower)) return 'lion-cat';
+  if (/\b(dance|dancers?|dancing|concerts?|singers?|djs?|music|guitar|piano|stage|chefs?|cook|cooking|recipe|kitchen|party)\b/.test(lower)) return 'dancer';
+  if (/\b(cars?|supercars?|hypercars?|sports cars?|racing|racecars?|ferrari|lamborghini|porsche|tesla|evs?|motorcycles?|highway|drift)\b/.test(lower)) return 'car';
+  if (/\b(trains?|bullet trains?|shinkansen|subway|metro|rail|locomotives?)\b/.test(lower)) return 'train';
+  if (/\b(drones?|quadcopters?|uavs?|flying cars?|evtol|air taxi)\b/.test(lower)) return 'drone';
+  if (/\b(airplanes?|aircraft|jets?|fighter jets?|planes?|aviation|flight|boeing|airbus)\b/.test(lower)) return 'plane';
+  if (/\b(whales?|dolphins?|sharks?|marine|underwater|coral|reef|diving|submarines?|ocean)\b/.test(lower)) return 'whale';
+  if (/\b(waterfalls?|cascades?|rapids|rivers?|rainforest|jungle)\b/.test(lower)) return 'waterfall';
+  if (/\b(runners?|sprint|sprinters?|athletes?|marathon|joggers?|fitness|sports?|football|soccer|basketball)\b/.test(lower)) return 'runner';
+  if (/\b(birds?|eagles?|falcons?|seagulls?|flock|meadow|forest|mountains?|valley|sunrise|sunset)\b/.test(lower)) return 'birds';
+  if (/\b(robots?|androids?|humanoids?|cyborgs?|mechs?|robotics|automation)\b/.test(lower)) return 'robot';
+  if (/\b(orbit|earth|satellites?|iss|planets?|cosmos|galaxy|space)\b/.test(lower)) return 'earth-orbit';
+  if (/\b(earbuds?|watch(?:es)?|smartwatch(?:es)?|phones?|smartphones?|laptops?|headphones?|cameras?|shoes?|perfumes?|bottles?|products?|gadgets?)\b/.test(lower)) return 'product-hero';
+  if (/\b(neural|quantum|chips?|silicon|ai core|brain|processors?|circuit|matrix|network)\b/.test(lower)) return 'neural-core';
   return 'birds';
 }
 
@@ -93,9 +103,9 @@ export function detectWeatherFromPrompt(text: string): VideoWeatherType {
   const lower = text.toLowerCase();
   if (/\b(rain|storm|monsoon|thunder|wet|drizzle|downpour)\b/.test(lower)) return 'rain';
   if (/\b(snow|winter|blizzard|arctic|glacier|frost|ice)\b/.test(lower)) return 'snow';
-  if (/\b(fire|flame|volcano|lava|ember|sparks|rocket|launch|desert|mars)\b/.test(lower)) return 'embers';
+  if (/\b(fire|flame|volcano|lava|ember|sparks|dragon|firework|rocket|launch|desert|mars)\b/.test(lower)) return 'embers';
   if (/\b(speed|fast|race|racing|hypercar|drift|turbo|jet|bullet train|hyperloop)\b/.test(lower)) return 'speedlines';
-  if (/\b(space|galaxy|cosmos|nebula|night|moon|star|orbit|astronaut)\b/.test(lower)) return 'stars';
+  if (/\b(space|galaxy|cosmos|nebula|night|moon|star|orbit|astronaut|wedding|birthday)\b/.test(lower)) return 'stars';
   if (/\b(sunrise|sunset|golden|forest|meadow|spring|flower|sunny)\b/.test(lower)) return 'pollen';
   return 'pollen';
 }
@@ -176,6 +186,12 @@ export function buildOfflineVideoProject(prompt: string, sourceImage?: string): 
     'neural-core': 'neural',
     waterfall: 'wave',
     train: 'cityscape',
+    'lion-cat': 'aurora',
+    dragon: 'cosmos',
+    fireworks: 'particles',
+    volcano: 'aurora',
+    dancer: 'bars',
+    'custom-svg': 'aurora',
     none: 'aurora',
   };
   const baseStyle = styleByActor[actor] || 'aurora';
@@ -394,6 +410,10 @@ export async function preloadVideoProjectAssets(project: BuiltVideoProject): Pro
     if (sc.sceneArtworkSvg && sc.sceneArtworkSvg.includes('<svg')) {
       const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sc.sceneArtworkSvg)}`;
       loadSrc(`svg:${idx}:${sc.sceneArtworkSvg.length}:${sc.headline}`, svgUrl);
+    }
+    if (sc.actorSvg && sc.actorSvg.includes('<svg')) {
+      const actorUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sc.actorSvg)}`;
+      loadSrc(`actor:${idx}:${sc.actorSvg.length}:${sc.headline}`, actorUrl);
     }
   });
 
@@ -1324,8 +1344,326 @@ function drawArticulatedActorRig(
       ctx.fillRect(-245 + wIdx * 29, -21, 19, 8);
     }
     ctx.restore();
+  } else if (actor === 'lion-cat') {
+    // Articulated golden feline / wildlife quadruped galloping across horizon with dusty savannah kicks
+    const gx = w * (0.25 + t * 0.45);
+    const stride = elapsedSec * 9.5 * amp;
+    const bounce = Math.abs(Math.sin(stride)) * 12 * scale;
+    const gy = h * 0.72 - bounce;
+
+    ctx.save();
+    ctx.translate(gx, gy);
+    ctx.scale(scale, scale);
+
+    // Savannah dust kick puffs
+    for (let d = 0; d < 4; d++) {
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = '#d6d3d1';
+      ctx.beginPath();
+      ctx.arc(-55 - d * 24, 34 + Math.sin(stride + d) * 3, 12 + d * 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Flowing tail
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-42, -6);
+    ctx.quadraticCurveTo(-72, -18 + Math.sin(stride) * 14, -90, 4 + Math.cos(stride) * 10);
+    ctx.stroke();
+
+    // Articulated 4 gallop legs
+    const drawLeg = (hipX: number, phase: number, col: string) => {
+      const ang = Math.sin(stride + phase) * 0.65;
+      ctx.save();
+      ctx.translate(hipX, 6);
+      ctx.rotate(ang);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-4, 28);
+      ctx.stroke();
+      ctx.restore();
+    };
+    drawLeg(-32, 0.2, '#b45309');
+    drawLeg(24, Math.PI + 0.3, '#b45309');
+
+    // Muscular arched torso
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.ellipse(-2, 0, 44, 18, Math.sin(stride) * 0.08, 0, Math.PI * 2);
+    ctx.fill();
+
+    drawLeg(-26, 0, '#f59e0b');
+    drawLeg(30, Math.PI, '#f59e0b');
+
+    // Mane & head
+    ctx.fillStyle = '#78350f';
+    ctx.beginPath();
+    ctx.arc(38, -14, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.arc(46, -15, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(52, -18, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (actor === 'dragon') {
+    // Soaring winged mythical dragon flying in wave arc & breathing fire
+    const dx = w * (0.2 + t * 0.56);
+    const dy = h * (0.4 - Math.sin(t * Math.PI) * 0.08) + Math.sin(elapsedSec * 3.5 * amp) * 14 * scale;
+    const flap = Math.sin(elapsedSec * 7.2 * amp) * 38;
+
+    ctx.save();
+    ctx.translate(dx, dy);
+    ctx.scale(scale, scale);
+
+    // Far wing
+    ctx.fillStyle = 'rgba(153, 27, 27, 0.72)';
+    ctx.beginPath();
+    ctx.moveTo(-10, -8);
+    ctx.quadraticCurveTo(-55, -72 + flap, -105, -24 + flap * 0.8);
+    ctx.lineTo(-42, 6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Animated breath flame cone
+    const flamePulse = 0.65 + 0.35 * Math.sin(elapsedSec * 16);
+    const flameGrad = ctx.createLinearGradient(52, -10, 175 * flamePulse, 14);
+    flameGrad.addColorStop(0, '#fffbeb');
+    flameGrad.addColorStop(0.35, '#fbbf24');
+    flameGrad.addColorStop(0.75, '#ea580c');
+    flameGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = flameGrad;
+    ctx.beginPath();
+    ctx.moveTo(54, -12);
+    ctx.lineTo(168 * flamePulse, -26 + Math.sin(elapsedSec * 18) * 9);
+    ctx.lineTo(164 * flamePulse, 18 + Math.cos(elapsedSec * 15) * 9);
+    ctx.closePath();
+    ctx.fill();
+
+    // Serpentine tail + body
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 14;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-98, 12 + Math.sin(elapsedSec * 6) * 14);
+    ctx.quadraticCurveTo(-48, -10, 18, -4);
+    ctx.stroke();
+
+    // Head & horns
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.ellipse(38, -12, 22, 12, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.moveTo(28, -22);
+    ctx.lineTo(12, -38);
+    ctx.lineTo(36, -24);
+    ctx.fill();
+
+    // Near membranous wing
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.88)';
+    ctx.strokeStyle = '#fca5a5';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-6, -4);
+    ctx.quadraticCurveTo(-36, -86 + flap, -94, -36 + flap * 0.9);
+    ctx.quadraticCurveTo(-50, -6, -6, -4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (actor === 'fireworks') {
+    // Multi-burst festival aerial fireworks across skyline
+    const bursts = [
+      { cx: w * 0.28, cy: h * 0.3, col: '#fbbf24', phase: 0 },
+      { cx: w * 0.56, cy: h * 0.24, col: '#22d3ee', phase: 0.34 },
+      { cx: w * 0.78, cy: h * 0.36, col: '#f472b6', phase: 0.67 },
+    ];
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    bursts.forEach((b) => {
+      const cycle = (elapsedSec * 0.65 * amp + b.phase) % 1;
+      if (cycle < 0.22) {
+        const lift = cycle / 0.22;
+        const ry = h * 0.82 - (h * 0.82 - b.cy) * lift;
+        ctx.strokeStyle = '#fde68a';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(b.cx, ry + 26);
+        ctx.lineTo(b.cx, ry);
+        ctx.stroke();
+      } else {
+        const exp = (cycle - 0.22) / 0.78;
+        const r = exp * 125 * scale;
+        ctx.globalAlpha = Math.max(0, 1 - exp);
+        for (let k = 0; k < 18; k++) {
+          const ang = (k / 18) * Math.PI * 2;
+          const px = b.cx + Math.cos(ang) * r;
+          const py = b.cy + Math.sin(ang) * r + exp * exp * 28;
+          ctx.strokeStyle = b.col;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(b.cx + Math.cos(ang) * (r * 0.68), b.cy + Math.sin(ang) * (r * 0.68));
+          ctx.lineTo(px, py);
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(px, py, 2.2 * scale, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    });
+    ctx.restore();
+  } else if (actor === 'volcano') {
+    // Erupting volcanic peak with pulsing lava crater, flowing magma veins & glowing embers
+    const vx = w * 0.55;
+    const baseY = h * 0.88;
+    const peakY = h * 0.44;
+    ctx.save();
+
+    // Crater magma bloom
+    const glow = ctx.createRadialGradient(vx, peakY, 10, vx, peakY, 190 * scale);
+    glow.addColorStop(0, 'rgba(254, 240, 138, 0.85)');
+    glow.addColorStop(0.3, 'rgba(239, 68, 68, 0.55)');
+    glow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h);
+
+    // Mountain silhouette
+    ctx.fillStyle = '#1c1917';
+    ctx.beginPath();
+    ctx.moveTo(vx - 260 * scale, baseY);
+    ctx.lineTo(vx - 46 * scale, peakY);
+    ctx.lineTo(vx + 46 * scale, peakY);
+    ctx.lineTo(vx + 260 * scale, baseY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Pulsing molten lava vein down slope
+    ctx.strokeStyle = '#f97316';
+    ctx.lineWidth = 5 * scale;
+    ctx.beginPath();
+    ctx.moveTo(vx - 12 * scale, peakY + 4);
+    ctx.quadraticCurveTo(vx - 35 * scale, h * 0.62, vx - 72 * scale, baseY);
+    ctx.stroke();
+
+    // Erupting lava arcs
+    for (let s = 0; s < 10; s++) {
+      const p = (elapsedSec * 1.15 * amp + s * 0.1) % 1;
+      const dir = (s % 2 === 0 ? 1 : -1) * (25 + s * 9) * scale;
+      const sx = vx + dir * p;
+      const sy = peakY - Math.sin(p * Math.PI) * 110 * scale + p * p * 35;
+      ctx.globalAlpha = Math.max(0, 1 - p);
+      ctx.fillStyle = s % 2 === 0 ? '#fde047' : '#ef4444';
+      ctx.beginPath();
+      ctx.arc(sx, sy, (4.5 - p * 2.5) * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (actor === 'dancer') {
+    // Concert spotlight beams + animated stage performer silhouette + pulsing audio bars
+    const sx = w * 0.52 + Math.sin(elapsedSec * 2.2) * 32 * scale;
+    const sy = h * 0.72;
+    ctx.save();
+
+    // Sweeping concert stage beams
+    ctx.globalCompositeOperation = 'screen';
+    for (let b = -1; b <= 1; b++) {
+      const tilt = Math.sin(elapsedSec * 1.8 + b) * 120;
+      const bg = ctx.createLinearGradient(w * (0.5 + b * 0.25), 0, sx + tilt, sy + 60);
+      bg.addColorStop(0, accent);
+      bg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.24;
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.moveTo(w * (0.5 + b * 0.25) - 18, 0);
+      ctx.lineTo(w * (0.5 + b * 0.25) + 18, 0);
+      ctx.lineTo(sx + tilt + 95, sy + 80);
+      ctx.lineTo(sx + tilt - 95, sy + 80);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+
+    // Articulated stage dancer pose
+    const groove = Math.sin(elapsedSec * 6.5 * amp);
+    ctx.translate(sx, sy);
+    ctx.scale(scale, scale);
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -18);
+    ctx.lineTo(-16 - groove * 8, 34);
+    ctx.moveTo(0, -18);
+    ctx.lineTo(18 + groove * 6, 34);
+    ctx.moveTo(0, -64);
+    ctx.lineTo(0, -18);
+    ctx.moveTo(0, -56);
+    ctx.lineTo(-32, -74 - groove * 18);
+    ctx.moveTo(0, -56);
+    ctx.lineTo(34, -76 + groove * 18);
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(0, -78, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
+  ctx.restore();
+}
+
+function drawCustomActorSprite(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  img: HTMLImageElement,
+  accent: string,
+  elapsedSec: number,
+  t: number,
+  motionIntensity: number,
+  parallaxShift: number
+) {
+  const amp = Math.max(0.3, Math.min(2.0, motionIntensity));
+  const bobY = Math.sin(elapsedSec * 2.4 * amp) * (h * 0.022);
+  const glideX = (t - 0.5) * (w * 0.08 * amp) - parallaxShift * 0.4;
+  const rot = Math.sin(elapsedSec * 1.7 * amp) * 0.035;
+  const breath = 1 + Math.sin(elapsedSec * 2.8) * 0.028;
+
+  const targetH = Math.min(h * 0.56, w * 0.42);
+  const ratio = img.naturalWidth / Math.max(1, img.naturalHeight);
+  const drawW = targetH * ratio;
+  const drawH = targetH;
+
+  ctx.save();
+  ctx.translate(w * 0.58 + glideX, h * 0.53 + bobY);
+  ctx.rotate(rot);
+  ctx.scale(breath, breath);
+
+  // Subtle rim aura behind custom subject sprite
+  const aura = ctx.createRadialGradient(0, 0, 12, 0, 0, Math.max(drawW, drawH) * 0.65);
+  aura.addColorStop(0, accent);
+  aura.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  ctx.globalAlpha = 0.24;
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.max(drawW, drawH) * 0.65, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
   ctx.restore();
 }
 
@@ -1825,24 +2163,46 @@ export function renderVideoSceneFrame(
     );
   }
 
-  // Layer 4: Real-Time Articulated Foreground Actor Animation
-  const resolvedActor: VideoActorType =
-    scene.animatedSubject && scene.animatedSubject !== 'auto'
-      ? scene.animatedSubject
-      : scene.mediaImage || project.sourceImage
-      ? 'none'
-      : detectActorFromPrompt(topicJoined);
-  drawArticulatedActorRig(
-    ctx,
-    w,
-    h,
-    resolvedActor,
-    accent,
-    elapsedSec,
-    t,
-    incomingMotion,
-    parallaxShift
-  );
+  // Layer 4: Real-Time Articulated Foreground Actor Animation (or Custom AI SVG Subject Sprite)
+  const customActorImg =
+    scene.actorSvg && scene.actorSvg.includes('<svg') && scene.animatedSubject !== 'none'
+      ? getCachedVisualImage(
+          `actor:${sceneIdx}:${scene.actorSvg.length}:${scene.headline}`,
+          `data:image/svg+xml;charset=utf-8,${encodeURIComponent(scene.actorSvg)}`
+        )
+      : null;
+
+  if (customActorImg) {
+    drawCustomActorSprite(
+      ctx,
+      w,
+      h,
+      customActorImg,
+      accent,
+      elapsedSec,
+      t,
+      incomingMotion,
+      parallaxShift
+    );
+  } else {
+    const resolvedActor: VideoActorType =
+      scene.animatedSubject && scene.animatedSubject !== 'auto'
+        ? scene.animatedSubject
+        : scene.mediaImage || project.sourceImage
+        ? 'none'
+        : detectActorFromPrompt(topicJoined);
+    drawArticulatedActorRig(
+      ctx,
+      w,
+      h,
+      resolvedActor,
+      accent,
+      elapsedSec,
+      t,
+      incomingMotion,
+      parallaxShift
+    );
+  }
 
   // Layer 5: Dynamic Weather Particles + Volumetric God-Rays & Atmosphere
   const resolvedWeather: VideoWeatherType =
@@ -2492,6 +2852,21 @@ export function applyOfflineAiVideoEdit(
   } else if (/\b(train|bullet train)\b/.test(lower)) {
     next.scenes = next.scenes.map((sc) => ({ ...sc, animatedSubject: 'train' }));
     changes.push('Set animated actor to Bullet Train');
+  } else if (/\b(lions?|tigers?|cats?|dogs?|horses?|animals?|safari)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, animatedSubject: 'lion-cat' }));
+    changes.push('Set animated actor to Wildlife Feline / Quadruped');
+  } else if (/\b(dragons?|phoenix\w*)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, animatedSubject: 'dragon' }));
+    changes.push('Set animated actor to Soaring Dragon');
+  } else if (/\b(fireworks?|festivals?|birthdays?|celebrations?)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, animatedSubject: 'fireworks' }));
+    changes.push('Set animated actor to Aerial Fireworks');
+  } else if (/\b(volcano(?:es)?|eruptions?|lava|magma)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, animatedSubject: 'volcano' }));
+    changes.push('Set animated actor to Erupting Volcano');
+  } else if (/\b(dance|dancers?|dancing|concerts?|music|stage|chefs?|cook)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, animatedSubject: 'dancer' }));
+    changes.push('Set animated actor to Stage Performer');
   }
 
   if (changes.length === 0) {

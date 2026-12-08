@@ -201,6 +201,12 @@ export type VideoActorType =
   | 'neural-core'
   | 'waterfall'
   | 'train'
+  | 'lion-cat'
+  | 'dragon'
+  | 'fireworks'
+  | 'volcano'
+  | 'dancer'
+  | 'custom-svg'
   | 'none';
 export type VideoWeatherType =
   | 'none'
@@ -236,6 +242,7 @@ export interface VideoScene {
   motionIntensity?: number; // 0.3 - 2.0 (default 1.0)
   parallaxDepth?: number; // 0.4 - 2.0 (default 1.1)
   animatedSubject?: VideoActorType;
+  actorSvg?: string; // Custom transparent SVG foreground subject animated smoothly on 60fps canvas
   weatherFx?: VideoWeatherType;
   timeOfDay?: VideoTimeOfDay;
   transition?: VideoTransition;
@@ -333,11 +340,15 @@ export interface LivePulseItem {
   timestamp: string;
 }
 
+export type { AssfCheatCodeMode } from '../utils/cheatCodes';
+import type { AssfCheatCodeMode } from '../utils/cheatCodes';
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'chip';
   text: string;
   timestamp: string;
+  cheatCodeMode?: AssfCheatCodeMode;
   image?: string;
   attachedFileName?: string;
   hasAudio?: boolean;

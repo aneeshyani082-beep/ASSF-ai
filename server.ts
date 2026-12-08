@@ -3,6 +3,11 @@ import { GoogleGenAI, ThinkingLevel, Type, type FunctionDeclaration } from '@goo
 import dotenv from 'dotenv';
 import path from 'path';
 import crypto from 'crypto';
+import {
+  CHEAT_CODE_PROFILES,
+  parseCheatCodeInput,
+  type AssfCheatCodeMode,
+} from './src/utils/cheatCodes';
 
 dotenv.config();
 
@@ -336,12 +341,18 @@ function tryServerInstantFastPath(promptText: string): {
 
 function detectVideoIntentFallback(promptText: string): boolean {
   const lower = promptText.toLowerCase();
-  const verb = /\b(make|create|build|generate|produce|render|animate|design|craft|direct|shoot|turn)\b/.test(lower);
-  const noun =
-    /\b(video|videos|reel|reels|short|shorts|trailer|commercial|promo video|explainer video|animation|storyboard|clip|cinema|film|movie|motion)\b/.test(
+  const verb =
+    /\b(make|create|build|generate|produce|render|animate|design|craft|direct|shoot|turn|show|give|want|need|do|compose|prepare)\b/.test(
       lower
     );
-  const explicit = /\b(ai video|original video|text to video|image to video|animate this|realistic the video|realistic video)\b/.test(lower);
+  const noun =
+    /\b(video|videos|reel|reels|short|shorts|trailer|commercial|promo|explainer|animation|animated|cartoon|storyboard|clip|cinema|film|movie|motion|documentary|timelapse|music video)\b/.test(
+      lower
+    );
+  const explicit =
+    /\b(ai video|original video|text to video|image to video|animate this|realistic the video|realistic video|video of|video about|video for|movie of|film of|cartoon of|animation of)\b/.test(
+      lower
+    );
   return explicit || (verb && noun);
 }
 
@@ -513,20 +524,25 @@ const AGENTIC_TOOLS: FunctionDeclaration[] = [
 
 function detectServerActor(text: string): string {
   const lower = text.toLowerCase();
-  if (/\b(rocket|starship|launch|missile|liftoff|falcon|shuttle|booster)\b/.test(lower)) return 'rocket';
-  if (/\b(astronaut|cosmonaut|spacewalk|mars landing|moon walk|lunar)\b/.test(lower)) return 'astronaut';
-  if (/\b(car|supercar|hypercar|sports car|racing|racecar|ferrari|lamborghini|porsche|tesla|ev|motorcycle|highway|drift)\b/.test(lower)) return 'car';
-  if (/\b(train|bullet train|shinkansen|subway|metro|rail|locomotive)\b/.test(lower)) return 'train';
-  if (/\b(drone|quadcopter|uav|flying car|evtol|air taxi)\b/.test(lower)) return 'drone';
-  if (/\b(airplane|aircraft|jet|fighter jet|plane|aviation|flight|boeing|airbus)\b/.test(lower)) return 'plane';
-  if (/\b(whale|dolphin|shark|marine|underwater|coral|reef|diving|submarine|ocean)\b/.test(lower)) return 'whale';
-  if (/\b(waterfall|cascade|rapids|river|rainforest|jungle)\b/.test(lower)) return 'waterfall';
-  if (/\b(runner|sprint|sprinter|athlete|marathon|jogger|fitness|sport|football|soccer)\b/.test(lower)) return 'runner';
-  if (/\b(bird|eagle|falcon|seagull|flock|meadow|forest|mountain|valley|sunrise|sunset)\b/.test(lower)) return 'birds';
-  if (/\b(robot|android|humanoid|cyborg|mech|robotics|automation)\b/.test(lower)) return 'robot';
-  if (/\b(orbit|earth|satellite|iss|planet|cosmos|galaxy|space)\b/.test(lower)) return 'earth-orbit';
-  if (/\b(earbud|watch|smartwatch|phone|smartphone|laptop|headphone|camera|shoe|perfume|bottle|product|gadget)\b/.test(lower)) return 'product-hero';
-  if (/\b(neural|quantum|chip|silicon|ai core|brain|processor|circuit|matrix|network)\b/.test(lower)) return 'neural-core';
+  if (/\b(rockets?|starships?|launch|missiles?|liftoff|falcon|shuttles?|boosters?)\b/.test(lower)) return 'rocket';
+  if (/\b(astronauts?|cosmonauts?|spacewalk|mars landing|moon walk|lunar)\b/.test(lower)) return 'astronaut';
+  if (/\b(dragons?|phoenix\w*|griffins?|pegasus|butterflies|butterfly|winged)\b/.test(lower)) return 'dragon';
+  if (/\b(volcano(?:es)?|eruptions?|magma|lava|craters?)\b/.test(lower)) return 'volcano';
+  if (/\b(fireworks?|festivals?|diwali|new year|birthdays?|weddings?|celebrations?|carnivals?)\b/.test(lower)) return 'fireworks';
+  if (/\b(lions?|tigers?|cheetahs?|leopards?|panthers?|cats?|kittens?|dogs?|puppies|wolves|wolf|fox(?:es)?|horses?|deer|elephants?|safari|wildlife|animals?)\b/.test(lower)) return 'lion-cat';
+  if (/\b(dance|dancers?|dancing|concerts?|singers?|djs?|music|guitar|piano|stage|chefs?|cook|cooking|recipe|kitchen|party)\b/.test(lower)) return 'dancer';
+  if (/\b(cars?|supercars?|hypercars?|sports cars?|racing|racecars?|ferrari|lamborghini|porsche|tesla|evs?|motorcycles?|highway|drift)\b/.test(lower)) return 'car';
+  if (/\b(trains?|bullet trains?|shinkansen|subway|metro|rail|locomotives?)\b/.test(lower)) return 'train';
+  if (/\b(drones?|quadcopters?|uavs?|flying cars?|evtol|air taxi)\b/.test(lower)) return 'drone';
+  if (/\b(airplanes?|aircraft|jets?|fighter jets?|planes?|aviation|flight|boeing|airbus)\b/.test(lower)) return 'plane';
+  if (/\b(whales?|dolphins?|sharks?|marine|underwater|coral|reef|diving|submarines?|ocean)\b/.test(lower)) return 'whale';
+  if (/\b(waterfalls?|cascades?|rapids|rivers?|rainforest|jungle)\b/.test(lower)) return 'waterfall';
+  if (/\b(runners?|sprint|sprinters?|athletes?|marathon|joggers?|fitness|sports?|football|soccer|basketball)\b/.test(lower)) return 'runner';
+  if (/\b(birds?|eagles?|falcons?|seagulls?|flock|meadow|forest|mountains?|valley|sunrise|sunset)\b/.test(lower)) return 'birds';
+  if (/\b(robots?|androids?|humanoids?|cyborgs?|mechs?|robotics|automation)\b/.test(lower)) return 'robot';
+  if (/\b(orbit|earth|satellites?|iss|planets?|cosmos|galaxy|space)\b/.test(lower)) return 'earth-orbit';
+  if (/\b(earbuds?|watch(?:es)?|smartwatch(?:es)?|phones?|smartphones?|laptops?|headphones?|cameras?|shoes?|perfumes?|bottles?|products?|gadgets?)\b/.test(lower)) return 'product-hero';
+  if (/\b(neural|quantum|chips?|silicon|ai core|brain|processors?|circuit|matrix|network)\b/.test(lower)) return 'neural-core';
   return 'birds';
 }
 
@@ -534,9 +550,9 @@ function detectServerWeather(text: string): string {
   const lower = text.toLowerCase();
   if (/\b(rain|storm|monsoon|thunder|wet|drizzle|downpour)\b/.test(lower)) return 'rain';
   if (/\b(snow|winter|blizzard|arctic|glacier|frost|ice)\b/.test(lower)) return 'snow';
-  if (/\b(fire|flame|volcano|lava|ember|sparks|rocket|launch|desert|mars)\b/.test(lower)) return 'embers';
+  if (/\b(fire|flame|volcano|lava|ember|sparks|dragon|firework|rocket|launch|desert|mars)\b/.test(lower)) return 'embers';
   if (/\b(speed|fast|race|racing|hypercar|drift|turbo|jet|bullet train|hyperloop)\b/.test(lower)) return 'speedlines';
-  if (/\b(space|galaxy|cosmos|nebula|night|moon|star|orbit|astronaut)\b/.test(lower)) return 'stars';
+  if (/\b(space|galaxy|cosmos|nebula|night|moon|star|orbit|astronaut|wedding|birthday)\b/.test(lower)) return 'stars';
   return 'pollen';
 }
 
@@ -721,6 +737,7 @@ async function generateVideoProject(
     visualStyle: 'orbits' | 'wave' | 'bars' | 'grid' | 'particles' | 'rocket' | 'aurora' | 'cosmos' | 'cityscape' | 'neural';
     cameraMotion: 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right' | 'ken-burns';
     animatedSubject?: string;
+    actorSvg?: string;
     weatherFx?: string;
     timeOfDay?: string;
     parallaxDepth?: number;
@@ -738,16 +755,21 @@ async function generateVideoProject(
     : '16:9';
   const defaultMood: any = preferredMood || 'cinematic';
 
-  const systemInstruction = `You are ASSF Photorealistic Cinema Director, Lead 2.5D Animator & Cinematographer (${todayStr}).
-Turn the user's EXACT prompt into an accurate, visually cohesive 4 to 5 scene multi-plane animated film.
-Every scene headline, caption, voiceover, animatedSubject, weatherFx, timeOfDay, and SVG background MUST match the user's real subject accurately (NEVER mention exporting/downloading inside the film story!).
-Allowed animatedSubject (picks our real-time 60fps canvas articulated actor rig):
-"car" | "rocket" | "astronaut" | "plane" | "drone" | "whale" | "runner" | "birds" | "robot" | "earth-orbit" | "product-hero" | "neural-core" | "waterfall" | "train" | "none"
+  const systemInstruction = `You are ASSF Universal AI Film Director, Lead 2.5D Animator & Cinematographer (${todayStr}).
+You can generate & direct ANY type of video requested by the user: wildlife, anime/cartoon, fantasy dragons, sports, cooking/food, music/concert, travel/landmarks, romantic/wedding, festivals/fireworks, sci-fi/space, underwater, vehicles, product ads, medical/science explainers, historical stories, or social reels.
+Every scene headline, caption, voiceover, animatedSubject, weatherFx, timeOfDay, and SVG layers MUST match the user's exact subject accurately (NEVER mention exporting/downloading inside the film story!).
+
+Built-in 60fps articulated canvas actor rigs ("animatedSubject"):
+"car" | "rocket" | "astronaut" | "plane" | "drone" | "whale" | "runner" | "birds" | "robot" | "earth-orbit" | "product-hero" | "neural-core" | "waterfall" | "train" | "lion-cat" | "dragon" | "fireworks" | "volcano" | "dancer" | "custom-svg" | "none"
+
+CRITICAL FOR ANY SUBJECT NOT IN THE 19 PRESETS ABOVE:
+If the user asks for any specific subject outside those presets (e.g., Eiffel Tower, ramen bowl, samurai, wizard, birthday cake, football stadium, medical cell, submarine, pirate ship, snowy cabin, etc.), set "animatedSubject": "custom-svg" AND generate a clean transparent-background foreground hero illustration in "actorSvg" (<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'>...</svg>) so our 60fps compositor animates that exact subject smoothly!
+For scenery in EVERY scene, draw an atmospheric transparent-background SVG environment layer ("sceneArtworkSvg", viewBox='0 0 960 540') with NO opaque full-screen sky rect so our dynamic celestial sky dome shines behind it.
+
 Allowed weatherFx: "none" | "rain" | "snow" | "embers" | "stars" | "pollen" | "speedlines"
 Allowed timeOfDay: "sunrise" | "day" | "golden-hour" | "sunset" | "night"
 Allowed transition: "dissolve" | "cut" | "fade-black" | "slide-left" | "zoom-blur"
 
-For EACH scene, draw an atmospheric transparent-background SVG environment/scenery layer ("sceneArtworkSvg") using <defs> gradients & terrain/architecture silhouettes (NO opaque full-screen rects so the dynamic sky & 60fps actor rig shine!).
 Return ONLY valid JSON:
 {
   "title": "Short Catchy Video Title (3-6 words)",
@@ -769,9 +791,10 @@ Return ONLY valid JSON:
       "palette": "cyan" | "emerald" | "amber" | "violet" | "rose" | "gold",
       "visualStyle": "orbits" | "wave" | "bars" | "grid" | "particles" | "rocket" | "aurora" | "cosmos" | "cityscape" | "neural",
       "cameraMotion": "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "ken-burns",
-      "animatedSubject": "car",
-      "weatherFx": "rain",
-      "timeOfDay": "night",
+      "animatedSubject": "custom-svg",
+      "actorSvg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'>...transparent hero subject SVG (optional if using built-in rig)...</svg>",
+      "weatherFx": "pollen",
+      "timeOfDay": "golden-hour",
       "parallaxDepth": 1.25,
       "motionIntensity": 1.15,
       "transition": "dissolve",
@@ -824,7 +847,11 @@ Return ONLY valid JSON:
     const validStyles = new Set(['orbits', 'wave', 'bars', 'grid', 'particles', 'rocket', 'aurora', 'cosmos', 'cityscape', 'neural']);
     const validCams = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'ken-burns']);
     const validMoods = new Set(['cinematic', 'upbeat', 'ambient', 'cyber', 'inspiring']);
-    const validActors = new Set(['car', 'rocket', 'astronaut', 'plane', 'drone', 'whale', 'runner', 'birds', 'robot', 'earth-orbit', 'product-hero', 'neural-core', 'waterfall', 'train', 'none', 'auto']);
+    const validActors = new Set([
+      'car', 'rocket', 'astronaut', 'plane', 'drone', 'whale', 'runner', 'birds', 'robot',
+      'earth-orbit', 'product-hero', 'neural-core', 'waterfall', 'train',
+      'lion-cat', 'dragon', 'fireworks', 'volcano', 'dancer', 'custom-svg', 'none', 'auto',
+    ]);
     const validWeather = new Set(['none', 'rain', 'snow', 'embers', 'stars', 'pollen', 'speedlines']);
     const validTime = new Set(['auto', 'sunrise', 'day', 'golden-hour', 'sunset', 'night']);
     const validTrans = new Set(['dissolve', 'cut', 'fade-black', 'slide-left', 'zoom-blur']);
@@ -847,6 +874,9 @@ Return ONLY valid JSON:
             : sourceImage
             ? undefined
             : buildTopicSceneSvg(`${prompt} ${sc.headline || ''}`, idx, paletteAccents[pal] || '#22d3ee');
+          const rawActorSvg = typeof sc.actorSvg === 'string' && sc.actorSvg.includes('<svg') && !sourceImage
+            ? sc.actorSvg
+            : undefined;
           const fallbackActor = sourceImage ? 'none' : detectServerActor(`${prompt} ${sc.headline || ''} ${sc.caption || ''}`);
           const fallbackWeather = detectServerWeather(`${prompt} ${sc.caption || ''}`);
           const fallbackTime = detectServerTimeOfDay(`${prompt} ${sc.caption || ''}`);
@@ -865,7 +895,12 @@ Return ONLY valid JSON:
             cameraMotion: validCams.has(sc.cameraMotion)
               ? sc.cameraMotion
               : (['zoom-in', 'pan-right', 'ken-burns', 'zoom-out', 'pan-left'][idx % 5] as any),
-            animatedSubject: validActors.has(sc.animatedSubject) ? sc.animatedSubject : fallbackActor,
+            animatedSubject: validActors.has(sc.animatedSubject)
+              ? sc.animatedSubject
+              : rawActorSvg
+              ? 'custom-svg'
+              : fallbackActor,
+            ...(rawActorSvg ? { actorSvg: rawActorSvg } : {}),
             weatherFx: validWeather.has(sc.weatherFx) ? sc.weatherFx : fallbackWeather,
             timeOfDay: validTime.has(sc.timeOfDay) ? sc.timeOfDay : fallbackTime,
             parallaxDepth: Math.min(2.0, Math.max(0.4, Number(sc.parallaxDepth) || 1.2)),
@@ -1689,6 +1724,7 @@ interface SolveRequestBody {
   conversationHistory?: any[];
   useLiveSearch?: boolean;
   reasoningDepth?: 'fast' | 'balanced' | 'deep' | 'ultra';
+  cheatCodeMode?: AssfCheatCodeMode;
 }
 
 interface CachedSolveEntry {
@@ -1703,9 +1739,10 @@ function buildSolveCacheKey(
   queryPrompt: string,
   language: string,
   reasoningDepth: string,
-  useLiveSearch: boolean
+  useLiveSearch: boolean,
+  cheatCodeMode: AssfCheatCodeMode = 'default'
 ): string {
-  return `${queryPrompt.toLowerCase().trim().replace(/\s+/g, ' ')}|${language}|${reasoningDepth}|${useLiveSearch ? 1 : 0}`;
+  return `${queryPrompt.toLowerCase().trim().replace(/\s+/g, ' ')}|${language}|${reasoningDepth}|${useLiveSearch ? 1 : 0}|${cheatCodeMode}`;
 }
 
 function setSolveCache(key: string, payload: any, ttlMs: number) {
@@ -1759,9 +1796,10 @@ async function executeAssfAgenticSolve(
     conversationHistory = [],
     useLiveSearch = true,
     reasoningDepth = 'fast',
+    cheatCodeMode = 'default',
   } = body;
 
-  const queryPrompt =
+  const rawPromptText =
     prompt && prompt.trim()
       ? prompt.trim()
       : image
@@ -1770,13 +1808,27 @@ async function executeAssfAgenticSolve(
       ? `Analyze attached file "${attachment.name}" thoroughly and give a direct, actionable summary and answer.`
       : 'Provide system status.';
 
+  const parsedCheat = parseCheatCodeInput(rawPromptText, cheatCodeMode || 'default');
+  const resolvedMode: AssfCheatCodeMode = parsedCheat.mode;
+  const queryPrompt =
+    parsedCheat.cleanPrompt ||
+    (image
+      ? 'Inspect this photo, identify any components/circuits/text/equations/objects depicted, and provide an accurate, complete solution.'
+      : attachment?.name
+      ? `Analyze attached file "${attachment.name}" thoroughly and give a direct, actionable summary and answer.`
+      : rawPromptText);
+
   const toolsUsed: string[] = [];
+  if (resolvedMode !== 'default') {
+    toolsUsed.push(CHEAT_CODE_PROFILES[resolvedMode].shortBadge);
+  }
 
   // Ultra-Fast Deterministic Path (<2ms) for creator info, unit conversions, and pure math when no files/images attached
   if (!image && !attachment) {
     const instant = tryServerInstantFastPath(queryPrompt);
     if (instant) {
-      onStatus?.('instant', instant.toolsUsed);
+      const mergedTools = Array.from(new Set([...toolsUsed, ...instant.toolsUsed]));
+      onStatus?.('instant', mergedTools);
       onStreamDelta?.(instant.solution);
       const distilledDiff = {
         trigger: queryPrompt.slice(0, 40).toLowerCase(),
@@ -1811,7 +1863,8 @@ async function executeAssfAgenticSolve(
         status: 'success',
         solution: instant.solution,
         sources: [],
-        toolsUsed: instant.toolsUsed,
+        toolsUsed: mergedTools,
+        cheatCodeMode: resolvedMode,
         liveGrounded: false,
         reasoningDepth,
         latencyMs: Math.max(1, Date.now() - startMs),
@@ -1829,7 +1882,7 @@ async function executeAssfAgenticSolve(
     !hasActiveGadgetCmd &&
     (!Array.isArray(conversationHistory) || conversationHistory.length <= 2);
   const cacheKey = canUseCache
-    ? buildSolveCacheKey(queryPrompt, language, reasoningDepth, Boolean(useLiveSearch))
+    ? buildSolveCacheKey(queryPrompt, language, reasoningDepth, Boolean(useLiveSearch), resolvedMode)
     : '';
 
   if (canUseCache) {
@@ -1854,6 +1907,9 @@ async function executeAssfAgenticSolve(
       ? `MANDATORY LANGUAGE RULE: Write your entire human-facing response fluently in "${language}". (Keep code blocks and the final JSON metadata block in English keys.)`
       : `MANDATORY LANGUAGE RULE: Detect the user's language/script and reply fluently in that exact same language (supporting regional/Hinglish styles naturally).`;
 
+  const cheatCodeDirective =
+    resolvedMode !== 'default' ? `\n${CHEAT_CODE_PROFILES[resolvedMode].systemDirective}\n` : '';
+
   const gadgetListText = Array.isArray(gadgets) && gadgets.length > 0
     ? gadgets
         .map(
@@ -1869,11 +1925,11 @@ async function executeAssfAgenticSolve(
 
 ${memberCtx}
 ${languageRule}
-
+${cheatCodeDirective}
 UNIVERSAL KNOWLEDGE, LIFESTYLE & ADVANCED INTELLIGENCE RULES:
 1. Complete World Knowledge (${todayStr}): Answer accurately across EVERY human domain—world history, geography, cultures, travel, science, medicine/wellness basics, nutrition, fitness, sleep, personal finance, cooking, psychology, philosophy, business, software, electronics, and live 2026 events using Google Search and URL context when needed.
-2. Natural, Empathetic Lifestyle Interaction: Understand casual phrasing, fragmented thoughts, emotional tone, daily habits, and human goals effortlessly. Talk warmly and thoughtfully like a brilliant trusted friend—adapting to the person's lifestyle, routines, stress level, budget, and cultural background without sounding robotic.
-3. Deep Precision & Direct Answers: Put the clear, insightful answer right at the start. Never repeat or echo the user's question. Only emit code blocks when code/scripts are asked for.
+2. Natural, Empathetic Lifestyle Interaction: Understand casual phrasing, fragmented thoughts, emotional tone, daily habits, and human goals effortlessly. Talk warmly and thoughtfully like a brilliant trusted friend—adapting to the person's lifestyle, routines, stress level, budget, and cultural background without sounding robotic. (Note: if an ACTIVE CHEAT CODE PROTOCOL is set above, strictly follow that protocol's tone and structure instead.)
+3. Deep Precision & Direct Answers: Put the clear, insightful answer right at the start. Never repeat or echo the user's question. Only emit code blocks when code/scripts are asked for or /tech1.0 is active.
 4. Autonomous Multi-Tool Creation: Use evaluate_math_formula for calculations, create_realistic_photo for realistic 4K/HD photography, create_motion_video for cinematic videos/reels/trailers, create_interactive_web_app for live websites/stores/apps/dashboards, create_executive_report for reports, create_commercial_poster for posters/ads, and create_svg_diagram_or_chart for diagrams/charts.
 5. Connected AI Gadgets (${activeMember?.gadgetScope || 'all'} scope):
 ${gadgetListText}
@@ -2307,6 +2363,7 @@ At the very end of your final reply, append this strict JSON block (the app stri
     solution: cleanSolution,
     sources,
     toolsUsed: Array.from(new Set(toolsUsed)),
+    cheatCodeMode: resolvedMode,
     liveGrounded: needsSearch,
     reasoningDepth,
     latencyMs: Date.now() - startMs,
@@ -2742,7 +2799,7 @@ Allowed palette: "cyan" | "emerald" | "amber" | "violet" | "rose" | "gold"
 Allowed visualStyle: "orbits" | "wave" | "bars" | "grid" | "particles" | "rocket" | "aurora" | "cosmos" | "cityscape" | "neural"
 Allowed cameraMotion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "ken-burns"
 Allowed transition: "dissolve" | "cut" | "fade-black" | "slide-left" | "zoom-blur"
-Allowed animatedSubject: "auto" | "car" | "rocket" | "astronaut" | "plane" | "drone" | "whale" | "runner" | "birds" | "robot" | "earth-orbit" | "product-hero" | "neural-core" | "waterfall" | "train" | "none"
+Allowed animatedSubject: "auto" | "car" | "rocket" | "astronaut" | "plane" | "drone" | "whale" | "runner" | "birds" | "robot" | "earth-orbit" | "product-hero" | "neural-core" | "waterfall" | "train" | "lion-cat" | "dragon" | "fireworks" | "volcano" | "dancer" | "custom-svg" | "none"
 Allowed weatherFx: "none" | "rain" | "snow" | "embers" | "stars" | "pollen" | "speedlines"
 Allowed timeOfDay: "auto" | "sunrise" | "day" | "golden-hour" | "sunset" | "night"
 
@@ -2798,7 +2855,7 @@ Return ONLY valid JSON matching:
     const validStyles = new Set(['orbits', 'wave', 'bars', 'grid', 'particles', 'rocket', 'aurora', 'cosmos', 'cityscape', 'neural']);
     const validCams = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'ken-burns']);
     const validTrans = new Set(['dissolve', 'cut', 'fade-black', 'slide-left', 'zoom-blur']);
-    const validActors = new Set(['auto', 'car', 'rocket', 'astronaut', 'plane', 'drone', 'whale', 'runner', 'birds', 'robot', 'earth-orbit', 'product-hero', 'neural-core', 'waterfall', 'train', 'none']);
+    const validActors = new Set(['auto', 'car', 'rocket', 'astronaut', 'plane', 'drone', 'whale', 'runner', 'birds', 'robot', 'earth-orbit', 'product-hero', 'neural-core', 'waterfall', 'train', 'lion-cat', 'dragon', 'fireworks', 'volcano', 'dancer', 'custom-svg', 'none']);
     const validWeather = new Set(['none', 'rain', 'snow', 'embers', 'stars', 'pollen', 'speedlines']);
     const validTime = new Set(['auto', 'sunrise', 'day', 'golden-hour', 'sunset', 'night']);
     const regenSet = new Set<number>(Array.isArray(parsed?.regenerateArtworkIndices) ? parsed.regenerateArtworkIndices : []);
@@ -2816,7 +2873,7 @@ Return ONLY valid JSON matching:
       return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
     };
 
-    const explicitActorInCmd = /\b(car|supercar|rocket|spaceship|astronaut|plane|jet|drone|quadcopter|whale|runner|birds|robot|earth|satellite|product|earbuds|neural|waterfall|train)\b/i.test(instruction)
+    const explicitActorInCmd = /\b(cars?|supercars?|rockets?|spaceships?|astronauts?|planes?|jets?|drones?|quadcopters?|whales?|runners?|birds?|robots?|earth|satellites?|products?|earbuds?|neural|waterfalls?|trains?|lions?|tigers?|cats?|dogs?|horses?|dragons?|phoenix\w*|fireworks?|festivals?|volcano(?:es)?|lava|dancers?|concerts?|chefs?)\b/i.test(instruction)
       ? detectServerActor(instruction)
       : null;
     const explicitWeatherInCmd = /\b(rain|storm|snow|blizzard|ember|fire|speed\s*line|stars|pollen|clear)\b/i.test(instruction)
@@ -2923,7 +2980,7 @@ Return ONLY valid JSON matching:
       ? 'cyber-neon'
       : project.colorGrade || 'kodak-film';
     const nextFps = /\b60\s*fps\b/.test(lower) ? 60 : /\b30\s*fps\b/.test(lower) ? 30 : project.fps || 30;
-    const nextActor = /\b(car|supercar|rocket|spaceship|astronaut|plane|jet|drone|quadcopter|whale|runner|birds|robot|earth|satellite|product|earbuds|neural|waterfall|train)\b/.test(lower)
+    const nextActor = /\b(cars?|supercars?|rockets?|spaceships?|astronauts?|planes?|jets?|drones?|quadcopters?|whales?|runners?|birds?|robots?|earth|satellites?|products?|earbuds?|neural|waterfalls?|trains?|lions?|tigers?|cats?|dogs?|horses?|dragons?|phoenix\w*|fireworks?|festivals?|volcano(?:es)?|lava|dancers?|concerts?|chefs?)\b/.test(lower)
       ? detectServerActor(instruction)
       : undefined;
     const nextWeather = /\b(rain|storm|snow|blizzard|ember|fire|speed\s*line|stars|pollen|clear)\b/.test(lower)

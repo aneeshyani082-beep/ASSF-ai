@@ -21,7 +21,6 @@ import {
   Volume2,
   VolumeX,
   Download,
-  Video,
   SlidersHorizontal,
   Captions,
   PlusCircle,
@@ -29,7 +28,9 @@ import {
   RefreshCw,
   Camera,
   Smartphone,
+  Maximize2,
 } from 'lucide-react';
+import { FullscreenVideoModal } from './FullscreenVideoModal';
 
 interface InlineVideoPlayerCardProps {
   project: BuiltVideoProject;
@@ -72,6 +73,7 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
   const [exportPct, setExportPct] = useState(0);
   const [webmUrl, setWebmUrl] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [isFullscreenOpen, setIsFullscreenOpen] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const elapsedRef = useRef(0);
@@ -197,41 +199,68 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
     };
   }, [isPlaying, totalSec, drawAt, mood, voiceOverOn, stopPlaybackAudio]);
 
-  const handleExportWebm = async () => {
-    if (isExporting) return;
-    setIsPlaying(false);
-    setIsExporting(true);
-    setExportPct(0);
-    setWebmUrl(null);
-    sound.playFlashTick();
-    try {
-      const url = await renderProjectToWebmBlob(effectiveProject, aspect, setExportPct, {
-        resolution,
-        fps: effectiveProject.fps || 30,
-        showSubtitles,
-        hudMode,
-        colorGrade,
-      });
-      if (url) {
-        setWebmUrl(url);
-        sound.playOtaSuccess();
-      }
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
   const slugTitle =
     currentProject.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'assf-video';
 
   const handleSaveVideoToGallery = async () => {
-    if (!webmUrl) return;
+    let url = webmUrl;
+    if (!url) {
+      if (isExporting) return;
+      setIsPlaying(false);
+      setIsExporting(true);
+      setExportPct(0);
+      sound.playFlashTick();
+      try {
+        url = await renderProjectToWebmBlob(effectiveProject, aspect, setExportPct, {
+          resolution,
+          fps: effectiveProject.fps || 30,
+          showSubtitles,
+          hudMode,
+          colorGrade,
+        });
+        if (url) setWebmUrl(url);
+      } finally {
+        setIsExporting(false);
+      }
+    }
+    if (!url) return;
     sound.playFlashTick();
-    const res = await fetch(webmUrl);
+    const res = await fetch(url);
     const blob = await res.blob();
     const filename = `${slugTitle}.webm`;
     const mode = await saveMediaToGalleryOrFile(blob, filename, currentProject.title, true);
     setSavedNotice(mode === 'shared-gallery' ? 'Video sent to Gallery / Files' : `Downloaded ${filename}`);
+    sound.playOtaSuccess();
+    setTimeout(() => setSavedNotice(null), 2600);
+  };
+
+  const handleOneClickDownloadVideo = async () => {
+    if (isExporting) return;
+    let url = webmUrl;
+    if (!url) {
+      setIsPlaying(false);
+      setIsExporting(true);
+      setExportPct(0);
+      sound.playFlashTick();
+      try {
+        url = await renderProjectToWebmBlob(effectiveProject, aspect, setExportPct, {
+          resolution,
+          fps: effectiveProject.fps || 30,
+          showSubtitles,
+          hudMode,
+          colorGrade,
+        });
+        if (url) setWebmUrl(url);
+      } finally {
+        setIsExporting(false);
+      }
+    }
+    if (!url) return;
+    const res = await fetch(url);
+    const blob = await res.blob();
+    const filename = `${slugTitle}.webm`;
+    triggerBlobDownload(blob, filename);
+    setSavedNotice(`Downloaded ${filename}`);
     sound.playOtaSuccess();
     setTimeout(() => setSavedNotice(null), 2600);
   };
@@ -450,35 +479,39 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
 
           <button
             type="button"
-            onClick={handleExportWebm}
-            disabled={isExporting}
-            className="px-2.5 py-1 rounded bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-slate-950 font-bold text-[11px] flex items-center gap-1"
+            onClick={() => {
+              setIsPlaying(false);
+              setIsFullscreenOpen(true);
+              sound.playFlashTick();
+            }}
+            className="px-2.5 py-1 rounded bg-slate-900 border border-cyan-500/50 hover:border-cyan-400 text-cyan-300 font-semibold text-[11px] flex items-center gap-1"
+            title="Watch in Full Home Screen"
           >
-            <Video className="w-3 h-3" />
-            <span>{isExporting ? `Rendering ${exportPct}%` : `Export ${resolution}`}</span>
+            <Maximize2 className="w-3 h-3" />
+            <span>Full Screen</span>
           </button>
 
-          {webmUrl && (
-            <>
-              <button
-                type="button"
-                onClick={handleSaveVideoToGallery}
-                className="px-2.5 py-1 rounded bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-[11px] flex items-center gap-1"
-                title="Save video to Gallery / Photos or Files"
-              >
-                <Smartphone className="w-3 h-3" />
-                <span>Save to Gallery</span>
-              </button>
-              <a
-                href={webmUrl}
-                download={`${slugTitle}.webm`}
-                className="px-2.5 py-1 rounded bg-emerald-950 border border-emerald-500/60 text-emerald-300 font-bold text-[11px] flex items-center gap-1"
-              >
-                <Download className="w-3 h-3" />
-                <span>.WebM</span>
-              </a>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={handleOneClickDownloadVideo}
+            disabled={isExporting}
+            className="px-2.5 py-1 rounded bg-emerald-400 hover:bg-emerald-300 disabled:opacity-50 text-slate-950 font-bold text-[11px] flex items-center gap-1"
+            title="Render and download video (.WebM)"
+          >
+            <Download className="w-3 h-3" />
+            <span>{isExporting ? `Downloading ${exportPct}%` : 'Download Video'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSaveVideoToGallery}
+            disabled={isExporting}
+            className="px-2.5 py-1 rounded bg-slate-900 border border-emerald-500/50 hover:border-emerald-400 disabled:opacity-50 text-emerald-300 font-semibold text-[11px] flex items-center gap-1"
+            title="Save video to Gallery / Photos or Files"
+          >
+            <Smartphone className="w-3 h-3" />
+            <span>Save Gallery</span>
+          </button>
 
           {!webmUrl && (
             <button
@@ -508,17 +541,50 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
       {/* Motion Viewport */}
       <div className="p-3 bg-slate-950 flex flex-col items-center gap-2.5">
         {webmUrl ? (
-          <video
-            src={webmUrl}
-            controls
-            autoPlay
-            className="max-h-[360px] w-auto rounded-lg border border-emerald-500/40 shadow-lg"
-          />
+          <div className="relative flex flex-col items-center gap-2">
+            <video
+              src={webmUrl}
+              controls
+              autoPlay
+              className="max-h-[360px] w-auto rounded-lg border border-emerald-500/40 shadow-lg"
+            />
+            <button
+              type="button"
+              onClick={() => setIsFullscreenOpen(true)}
+              className="text-[11px] text-cyan-300 hover:text-cyan-200 flex items-center gap-1"
+            >
+              <Maximize2 className="w-3 h-3" />
+              <span>Watch in Full Home Screen</span>
+            </button>
+          </div>
         ) : (
-          <canvas
-            ref={canvasRef}
-            className="max-h-[340px] w-auto rounded-lg border border-slate-800 shadow-lg"
-          />
+          <div
+            onClick={() => {
+              setIsPlaying(false);
+              setIsFullscreenOpen(true);
+              sound.playFlashTick();
+            }}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setIsPlaying(false);
+                setIsFullscreenOpen(true);
+              }
+            }}
+            title="Click to watch in Full Home Screen"
+            className="relative group cursor-pointer rounded-lg overflow-hidden"
+          >
+            <canvas
+              ref={canvasRef}
+              className="max-h-[340px] w-auto rounded-lg border border-slate-800 group-hover:border-cyan-400/70 transition-colors shadow-lg"
+            />
+            <div className="pointer-events-none absolute top-2.5 right-2.5 px-2.5 py-1 rounded-md bg-slate-950/80 border border-slate-700/80 text-[11px] font-medium text-cyan-300 flex items-center gap-1.5 opacity-90 group-hover:opacity-100 group-hover:border-cyan-400 transition-all">
+              <Maximize2 className="w-3 h-3" />
+              <span>Click for Full Screen</span>
+            </div>
+          </div>
         )}
         {savedNotice && (
           <div className="text-[11px] text-emerald-300 bg-emerald-950/70 border border-emerald-500/40 px-2.5 py-1 rounded">
@@ -552,6 +618,21 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
           ))}
         </div>
       </div>
+
+      <FullscreenVideoModal
+        project={effectiveProject}
+        isOpen={isFullscreenOpen}
+        onClose={() => setIsFullscreenOpen(false)}
+        initialTimeSec={elapsedRef.current}
+        initialAutoPlay={true}
+        aspectRatio={aspect}
+        colorGrade={colorGrade}
+        hudMode={hudMode}
+        showSubtitles={showSubtitles}
+        resolution={resolution}
+        exportedWebmUrl={webmUrl}
+        onWebmRendered={(url) => setWebmUrl(url)}
+      />
     </div>
   );
 };

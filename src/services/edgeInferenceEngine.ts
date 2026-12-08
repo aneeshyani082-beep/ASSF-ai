@@ -1,5 +1,10 @@
 import { KnowledgeItem, InferenceTelemetry, ChipSpec } from '../types/edge';
 import { tryUnitConversionFastPath } from './studioFallback';
+import {
+  AssfCheatCodeMode,
+  formatOfflineCheatCodeResponse,
+  parseCheatCodeInput,
+} from '../utils/cheatCodes';
 
 // Factory knowledge bank (v1.0.0) pre-flashed into chip ROM for ASSF
 const FACTORY_KNOWLEDGE: KnowledgeItem[] = [
@@ -1906,14 +1911,22 @@ private:
   public runOfflineInference(
     query: string,
     image?: string,
-    _options?: { subAiName?: string; memberName?: string; languageLabel?: string }
+    _options?: {
+      subAiName?: string;
+      memberName?: string;
+      languageLabel?: string;
+      cheatCodeMode?: AssfCheatCodeMode;
+    }
   ): { responseText: string; telemetry: InferenceTelemetry } {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const cleanQuery = query.toLowerCase().trim();
-    const cacheKey = this.normalizeCacheKey(query);
+    const parsedCmd = parseCheatCodeInput(query, _options?.cheatCodeMode || 'default');
+    const activeMode: AssfCheatCodeMode = parsedCmd.mode;
+    const effectiveRawQuery = parsedCmd.cleanPrompt || query.trim();
+    const cleanQuery = effectiveRawQuery.toLowerCase().trim();
+    const cacheKey = this.normalizeCacheKey(effectiveRawQuery);
 
     // 1. Check for numeric variables (temperatures, vibrations, voltages, heart rates)
-    const numbersFound = query.match(/[-+]?[0-9]*\.?[0-9]+/g);
+    const numbersFound = effectiveRawQuery.match(/[-+]?[0-9]*\.?[0-9]+/g);
     let numericContext = '';
     if (numbersFound && numbersFound.length > 0) {
       const val = parseFloat(numbersFound[0]);
@@ -1944,7 +1957,7 @@ private:
       confidence = 99.6;
     } else {
       // 3. Instant exact math & unit conversions (<0.5ms)
-      const unitConv = !image ? tryUnitConversionFastPath(query.trim()) : null;
+      const unitConv = !image ? tryUnitConversionFastPath(effectiveRawQuery) : null;
       const exactMath = !unitConv ? this.evaluateExactMath(cleanQuery) : null;
 
       if (unitConv) {
@@ -1979,7 +1992,9 @@ private:
           }
         }
 
-        const asksForCode = /\b(code|program|script|write|implement|example|snippet|syntax|function|class)\b/i.test(cleanQuery);
+        const asksForCode =
+          activeMode === 'tech1.0' ||
+          /\b(code|program|script|write|implement|example|snippet|syntax|function|class)\b/i.test(cleanQuery);
 
         if (bestMatch && highestScore >= 16) {
           let template = bestMatch.responseTemplate;
@@ -2011,8 +2026,13 @@ private:
 
     if (image) {
       responseText = `[Optical Sensor Offline Capture]\n` + responseText;
-    } else if (!exactHit && confidence >= 90) {
-      this.cacheOnlineSolution(query, responseText);
+    } else if (!exactHit && confidence >= 90 && activeMode === 'default') {
+      this.cacheOnlineSolution(effectiveRawQuery, responseText);
+    }
+
+    if (activeMode !== 'default') {
+      responseText = formatOfflineCheatCodeResponse(responseText, activeMode, effectiveRawQuery);
+      triggeredAction = `${triggeredAction}_${activeMode.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
     }
 
     const elapsedMs = typeof performance !== 'undefined' ? performance.now() - t0 : 0.8;
