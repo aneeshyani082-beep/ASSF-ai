@@ -7,12 +7,12 @@ import {
   CHEAT_CODE_PROFILES,
   parseCheatCodeInput,
   type AssfCheatCodeMode,
-} from './src/utils/cheatCodes';
+} from './src/utils/cheatCodes.ts';
 
 dotenv.config();
 
 const app = express();
-const PORT = Number(process.env.DEFAULT_APP_PORT) || 3000;
+const PORT = Number(process.env.PORT || process.env.DEFAULT_APP_PORT) || 3000;
 
 app.use(express.json({ limit: '15mb' }));
 
