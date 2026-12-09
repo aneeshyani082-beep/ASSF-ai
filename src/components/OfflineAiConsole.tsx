@@ -42,6 +42,14 @@ import {
   type UserMood,
   type UserProfileMemory,
 } from '../utils/userMemory';
+import {
+  buildConnectedAppFallbackResponse,
+  getActiveConnectedApps,
+  hasFullPowerConnectedApps,
+  loadConnectedApps,
+  saveConnectedApps,
+  type ConnectedAppBridge,
+} from '../utils/connectedApps';
 import { sound } from '../services/soundEffects';
 import { downloadAnswerPdf, printAnswerHtml } from '../services/pdfExport';
 import {
@@ -79,6 +87,11 @@ import {
   UserCircle2,
   SquarePen,
   FolderPlus,
+  Link2,
+  Flame,
+  CheckCircle2,
+  AlertCircle,
+  Plus,
 } from 'lucide-react';
 
 interface OfflineAiConsoleProps {
@@ -263,10 +276,106 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [useFrontierSolver, setUseFrontierSolver] = useState(true);
   const [useLiveSearch, setUseLiveSearch] = useState(true);
-  const [reasoningDepth, setReasoningDepth] = useState<'fast' | 'balanced' | 'deep' | 'ultra'>('fast');
+  const [reasoningDepth, setReasoningDepth] = useState<'fast' | 'balanced' | 'deep' | 'ultra'>('deep');
   const [activeCheatCode, setActiveCheatCode] = useState<AssfCheatCodeMode>('default');
   const [flashSyncToast, setFlashSyncToast] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<PromptCategory>('all');
+
+  // Connected External Apps & Full-Power Bridge State
+  const [connectedApps, setConnectedApps] = useState<ConnectedAppBridge[]>(() => loadConnectedApps());
+  const [fullPowerMode, setFullPowerMode] = useState<boolean>(() =>
+    hasFullPowerConnectedApps(loadConnectedApps())
+  );
+  const [isAppsModalOpen, setIsAppsModalOpen] = useState<boolean>(false);
+  const [newAppUrlInput, setNewAppUrlInput] = useState<string>('');
+  const [newAppNameInput, setNewAppNameInput] = useState<string>('');
+  const [syncingAppId, setSyncingAppId] = useState<string | null>(null);
+  const [appSyncNotice, setAppSyncNotice] = useState<string | null>(null);
+  const appNotesFileInputRef = useRef<{ appId: string } | null>(null);
+  const appFileUploadRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    saveConnectedApps(connectedApps);
+  }, [connectedApps]);
+
+  const handleSyncConnectedAppUrl = useCallback(
+    async (appId: string, url: string, name?: string) => {
+      if (!url.trim() || syncingAppId) return;
+      setSyncingAppId(appId);
+      setAppSyncNotice(null);
+      try {
+        const res = await fetch('/api/assf/connect-app', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: url.trim(), name }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setAppSyncNotice(data.error || 'Could not sync URL.');
+          return;
+        }
+        setConnectedApps((prev) =>
+          prev.map((a) =>
+            a.id === appId
+              ? {
+                  ...a,
+                  name: data.name || a.name,
+                  platform: data.platform || a.platform,
+                  accessStatus: data.status || 'synced',
+                  fetchedSummary: data.summary || a.fetchedSummary,
+                  lastSyncedAt: new Date().toISOString(),
+                }
+              : a
+          )
+        );
+        sound.playOtaSuccess();
+        setAppSyncNotice(
+          data.status === 'auth_required'
+            ? 'App URL linked (requires Google Sign-In in browser—add any private notes below for full-power answers).'
+            : 'Synced live app content into ASSF Full-Power Context!'
+        );
+      } catch {
+        setAppSyncNotice('Network offline—saved app locally with custom notes context.');
+      } finally {
+        setSyncingAppId(null);
+      }
+    },
+    [syncingAppId]
+  );
+
+  const handleAddAndConnectApp = useCallback(async () => {
+    const cleanUrl = newAppUrlInput.trim();
+    if (!cleanUrl) return;
+    let normalized = cleanUrl;
+    if (!/^https?:\/\//i.test(normalized)) normalized = `https://${normalized}`;
+
+    const newId = `app-${Date.now()}`;
+    let hostLabel = 'Connected App';
+    try {
+      hostLabel = new URL(normalized).hostname.replace(/^www\./, '');
+    } catch {
+      setAppSyncNotice('Please enter a valid http:// or https:// URL.');
+      return;
+    }
+
+    const newEntry: ConnectedAppBridge = {
+      id: newId,
+      name: newAppNameInput.trim() || hostLabel,
+      url: normalized,
+      platform: normalized.includes('labs.google.com/pillowfort') ? 'Google Labs Pillowfort' : 'Web App / API',
+      enabled: true,
+      fullPowerMode: true,
+      accessStatus: 'context_only',
+      fetchedSummary: 'Syncing endpoint metadata...',
+      userNotesOrContext: '',
+      lastSyncedAt: new Date().toISOString(),
+    };
+    setConnectedApps((prev) => [newEntry, ...prev]);
+    setFullPowerMode(true);
+    setNewAppUrlInput('');
+    setNewAppNameInput('');
+    await handleSyncConnectedAppUrl(newId, normalized, newEntry.name);
+  }, [newAppUrlInput, newAppNameInput, handleSyncConnectedAppUrl]);
 
   // Photo, Document & Camera State
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
@@ -733,8 +842,15 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     }
 
     // Connected Streaming Frontier Reasoning & Autonomous Multi-Tool Execution
+    const activeApps = getActiveConnectedApps(connectedApps);
+    const effectiveDepthForTurn: 'fast' | 'balanced' | 'deep' | 'ultra' =
+      fullPowerMode && (reasoningDepth === 'fast' || reasoningDepth === 'balanced') ? 'deep' : reasoningDepth;
+    const appsSig = activeApps
+      .map((a) => `${a.id}:${a.fullPowerMode ? 1 : 0}:${(a.userNotesOrContext || '').length}`)
+      .join(',');
+
     if (!isAirGapped && (useFrontierSolver || imageToSend || docToSend)) {
-      const normalizedOnlineKey = `${effectiveQuery.toLowerCase().trim().replace(/\s+/g, ' ')}|${selectedLangCode}|${reasoningDepth}|${useLiveSearch ? 1 : 0}|${resolvedCheatMode}`;
+      const normalizedOnlineKey = `${effectiveQuery.toLowerCase().trim().replace(/\s+/g, ' ')}|${selectedLangCode}|${effectiveDepthForTurn}|${useLiveSearch ? 1 : 0}|${resolvedCheatMode}|${fullPowerMode ? 1 : 0}|${appsSig}`;
       const canUseClientCache = !isVisualRefinement && !imageToSend && !docToSend && effectiveQuery.length > 0 && messages.length <= 4;
       const clientHit = canUseClientCache ? sessionCacheRef.current.get(normalizedOnlineKey) : undefined;
       if (clientHit && Date.now() - clientHit.cachedAtMs < clientHit.ttlMs) {
@@ -771,7 +887,12 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       ]);
 
       const abortController = new AbortController();
-      const abortTimeoutMs = reasoningDepth === 'fast' ? 7000 : reasoningDepth === 'balanced' ? 11500 : 20000;
+      const abortTimeoutMs =
+        effectiveDepthForTurn === 'fast'
+          ? 7000
+          : effectiveDepthForTurn === 'balanced'
+          ? 12000
+          : 20000;
       const abortTimer = setTimeout(() => abortController.abort(), abortTimeoutMs);
 
       try {
@@ -797,10 +918,12 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
             activeMember,
             gadgets,
             conversationHistory: messages.slice(-6),
-            useLiveSearch,
-            reasoningDepth,
+            useLiveSearch: Boolean(useLiveSearch || fullPowerMode),
+            reasoningDepth: effectiveDepthForTurn,
             cheatCodeMode: resolvedCheatMode,
             userMemory: memoryForTurn,
+            connectedApps: activeApps,
+            fullPowerMode,
           }),
         });
 
@@ -1071,6 +1194,10 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       userMemory: memoryForTurn,
     });
 
+    const appOfflineFallback = !imageToSend && !offlineBuiltVideo && !offlineBuiltApp && !offlineBuiltPhoto
+      ? buildConnectedAppFallbackResponse(effectiveOfflineQuery, activeApps)
+      : null;
+
     let finalResponse = offlineBuiltVideo
       ? `Created realistic motion video "${offlineBuiltVideo.title}" (${offlineBuiltVideo.scenes.length} scenes). Play below or save .WebM to Gallery / File.`
       : offlineBuiltApp
@@ -1083,6 +1210,8 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       ? `Designed commercial poster "${offlineBuiltPoster.headline}". Save .PNG to Gallery or edit in Studio.`
       : offlineBuiltSvg
       ? `Generated vector diagram "${offlineBuiltSvg.title}". Save .PNG to Gallery or download .SVG below.`
+      : appOfflineFallback
+      ? appOfflineFallback.text
       : docToSend?.textContent
       ? `Analyzed "${docToSend.name}" (${Math.round(docToSend.sizeBytes / 1024) || 1} KB, ${docToSend.textContent.split('\n').length} lines).\n\n${responseText}`
       : responseText;
@@ -1534,6 +1663,50 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
             type="button"
             onClick={() => {
               sound.playFlashTick();
+              setIsAppsModalOpen(true);
+            }}
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border transition-colors ${
+              getActiveConnectedApps(connectedApps).length > 0
+                ? 'bg-cyan-950/60 border-cyan-500/60 hover:border-cyan-400 text-cyan-200'
+                : 'bg-slate-950 border-slate-700 hover:border-cyan-400 text-slate-300'
+            }`}
+            title="Connect external apps (e.g. Google Labs Pillowfort) & manage Full-Power context"
+          >
+            <Link2 className="w-3.5 h-3.5 text-cyan-400" />
+            <span>
+              Apps ({getActiveConnectedApps(connectedApps).length})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              sound.playFlashTick();
+              const nextVal = !fullPowerMode;
+              setFullPowerMode(nextVal);
+              if (nextVal) {
+                setUseFrontierSolver(true);
+                setUseLiveSearch(true);
+                if (reasoningDepth === 'fast' || reasoningDepth === 'balanced') {
+                  setReasoningDepth('deep');
+                }
+              }
+            }}
+            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border transition-colors ${
+              fullPowerMode
+                ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                : 'bg-slate-950 border-slate-700 text-slate-400 hover:text-slate-200'
+            }`}
+            title="Use Full-Power Context + Deep Multi-Tool Reasoning & Connected App Intelligence on every chat & prompt"
+          >
+            <Flame className={`w-3.5 h-3.5 ${fullPowerMode ? 'text-amber-400' : 'text-slate-500'}`} />
+            <span>{fullPowerMode ? 'Full Power: ON' : 'Full Power'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              sound.playFlashTick();
               setIsMemoryModalOpen(true);
             }}
             className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border bg-slate-950 border-violet-500/50 hover:border-violet-400 text-violet-200 transition-colors"
@@ -1632,6 +1805,247 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Connected External Apps & Full-Power Knowledge Bridge Modal */}
+      {isAppsModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-cyan-500/40 rounded-2xl max-w-2xl w-full max-h-[88vh] overflow-hidden shadow-2xl flex flex-col text-xs">
+            <div className="bg-slate-950 px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Link2 className="w-4 h-4 text-cyan-400" />
+                <div>
+                  <div className="font-bold text-white text-sm">Connected Apps &amp; Full-Power AI Bridge</div>
+                  <div className="text-[11px] text-slate-400">
+                    Connect external apps so ASSF uses all points, mechanics &amp; info when answering chats and prompts.
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAppsModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1 rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <input
+              ref={appFileUploadRef}
+              type="file"
+              accept=".txt,.md,.json,.csv"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                const targetId = appNotesFileInputRef.current?.appId;
+                if (!file || !targetId) return;
+                const reader = new FileReader();
+                reader.onload = (ev) => {
+                  const content = String(ev.target?.result || '').slice(0, 4000);
+                  setConnectedApps((prev) =>
+                    prev.map((a) =>
+                      a.id === targetId
+                        ? {
+                            ...a,
+                            userNotesOrContext: [a.userNotesOrContext, content].filter(Boolean).join('\n\n').slice(0, 4000),
+                            accessStatus: 'synced',
+                          }
+                        : a
+                    )
+                  );
+                  sound.playOtaSuccess();
+                  setAppSyncNotice(`Imported "${file.name}" into connected app context.`);
+                };
+                reader.readAsText(file);
+                e.target.value = '';
+              }}
+            />
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {appSyncNotice && (
+                <div className="p-2.5 rounded-lg bg-cyan-950/50 border border-cyan-500/40 text-cyan-200 flex items-center justify-between gap-2">
+                  <span>{appSyncNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAppSyncNotice(null)}
+                    className="text-slate-400 hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* Connect New App URL Form */}
+              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+                <div className="font-semibold text-white flex items-center gap-1.5">
+                  <Plus className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Connect Another App Link</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <input
+                    value={newAppNameInput}
+                    onChange={(e) => setNewAppNameInput(e.target.value)}
+                    placeholder="App name (optional)"
+                    className="sm:col-span-4 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-cyan-400"
+                  />
+                  <input
+                    value={newAppUrlInput}
+                    onChange={(e) => setNewAppUrlInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleAddAndConnectApp();
+                    }}
+                    placeholder="https://labs.google.com/..."
+                    className="sm:col-span-6 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-cyan-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddAndConnectApp}
+                    disabled={!newAppUrlInput.trim() || !!syncingAppId}
+                    className="sm:col-span-2 px-3 py-2 rounded-lg bg-cyan-400 hover:bg-cyan-300 disabled:opacity-40 text-slate-950 font-semibold"
+                  >
+                    Connect
+                  </button>
+                </div>
+              </div>
+
+              {/* Connected Apps List */}
+              <div className="space-y-3">
+                {connectedApps.map((app) => (
+                  <div
+                    key={app.id}
+                    className={`p-3.5 rounded-xl border space-y-2.5 ${
+                      app.enabled
+                        ? 'bg-slate-950/90 border-cyan-500/40'
+                        : 'bg-slate-950/40 border-slate-800 opacity-75'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-white text-sm">{app.name}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-cyan-300">
+                            {app.platform}
+                          </span>
+                          {app.accessStatus === 'synced' ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] text-emerald-300">
+                              <CheckCircle2 className="w-3 h-3" /> Synced
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] text-amber-300">
+                              <AlertCircle className="w-3 h-3" /> Sign-in Protected Link
+                            </span>
+                          )}
+                        </div>
+                        <a
+                          href={app.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] text-cyan-400 hover:text-cyan-300 underline break-all"
+                        >
+                          <span>{app.url}</span>
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                        </a>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleSyncConnectedAppUrl(app.id, app.url, app.name)}
+                          disabled={syncingAppId === app.id}
+                          className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 flex items-center gap-1 text-[11px]"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${syncingAppId === app.id ? 'animate-spin text-cyan-400' : ''}`} />
+                          <span>Sync URL</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConnectedApps((prev) =>
+                              prev.map((a) => (a.id === app.id ? { ...a, enabled: !a.enabled } : a))
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                            app.enabled
+                              ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                              : 'bg-slate-900 border-slate-700 text-slate-400'
+                          }`}
+                        >
+                          {app.enabled ? 'Connected ON' : 'Paused'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] text-slate-300 leading-relaxed bg-slate-900/70 p-2.5 rounded-lg border border-slate-800">
+                      {app.fetchedSummary}
+                    </p>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-[11px] font-semibold text-amber-200">
+                          Full-Power App Points, Prompts &amp; Private Context (auto-used in all answers)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            appNotesFileInputRef.current = { appId: app.id };
+                            appFileUploadRef.current?.click();
+                          }}
+                          className="text-[11px] text-cyan-300 hover:text-cyan-200 underline"
+                        >
+                          Import .txt/.json/.md
+                        </button>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={app.userNotesOrContext}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setConnectedApps((prev) =>
+                            prev.map((a) => (a.id === app.id ? { ...a, userNotesOrContext: val } : a))
+                          );
+                        }}
+                        placeholder="Paste any key points, rules, characters, prompts, API details, or specs from this app so ASSF AI answers with 100% of your project data..."
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="px-4 py-3 bg-slate-950 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setFullPowerMode(true);
+                  setUseFrontierSolver(true);
+                  setUseLiveSearch(true);
+                  if (reasoningDepth === 'fast' || reasoningDepth === 'balanced') {
+                    setReasoningDepth('deep');
+                  }
+                  setIsAppsModalOpen(false);
+                  handleSend(
+                    'Use full power information from my connected Google Labs Pillowfort app (448a6b14) and tell me how we can chat, prompt, and build with it right now.'
+                  );
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold flex items-center gap-1.5"
+              >
+                <Flame className="w-3.5 h-3.5" />
+                <span>Chat with Connected App (Full Power)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sound.playOtaSuccess();
+                  setIsAppsModalOpen(false);
+                }}
+                className="px-4 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* About Me / Personal Memory Drawer Modal */}
       {isMemoryModalOpen && (

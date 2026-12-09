@@ -23,6 +23,14 @@ import {
   matchCreatorInquiry,
   type UserProfileMemory,
 } from './src/utils/userMemory.ts';
+import {
+  buildConnectedAppFallbackResponse,
+  formatConnectedAppsForPrompt,
+  getActiveConnectedApps,
+  hasFullPowerConnectedApps,
+  promptReferencesConnectedApp,
+  type ConnectedAppBridge,
+} from './src/utils/connectedApps.ts';
 
 dotenv.config();
 
@@ -1691,6 +1699,8 @@ interface SolveRequestBody {
   reasoningDepth?: 'fast' | 'balanced' | 'deep' | 'ultra';
   cheatCodeMode?: AssfCheatCodeMode;
   userMemory?: UserProfileMemory;
+  connectedApps?: ConnectedAppBridge[];
+  fullPowerMode?: boolean;
 }
 
 interface CachedSolveEntry {
@@ -1706,9 +1716,10 @@ function buildSolveCacheKey(
   language: string,
   reasoningDepth: string,
   useLiveSearch: boolean,
-  cheatCodeMode: AssfCheatCodeMode = 'default'
+  cheatCodeMode: AssfCheatCodeMode = 'default',
+  appsSig = 'none'
 ): string {
-  return `${queryPrompt.toLowerCase().trim().replace(/\s+/g, ' ')}|${language}|${reasoningDepth}|${useLiveSearch ? 1 : 0}|${cheatCodeMode}`;
+  return `${queryPrompt.toLowerCase().trim().replace(/\s+/g, ' ')}|${language}|${reasoningDepth}|${useLiveSearch ? 1 : 0}|${cheatCodeMode}|${appsSig}`;
 }
 
 function setSolveCache(key: string, payload: any, ttlMs: number) {
@@ -1764,7 +1775,16 @@ async function executeAssfAgenticSolve(
     reasoningDepth = 'fast',
     cheatCodeMode = 'default',
     userMemory,
+    connectedApps = [],
+    fullPowerMode = false,
   } = body;
+
+  const activeApps = getActiveConnectedApps(connectedApps);
+  const fullPowerActive = Boolean(fullPowerMode) || hasFullPowerConnectedApps(activeApps);
+  const effectiveReasoningDepth: 'fast' | 'balanced' | 'deep' | 'ultra' =
+    fullPowerActive && (reasoningDepth === 'fast' || reasoningDepth === 'balanced')
+      ? 'deep'
+      : reasoningDepth;
 
   const rawPromptText =
     prompt && prompt.trim()
@@ -1788,6 +1808,12 @@ async function executeAssfAgenticSolve(
   const toolsUsed: string[] = [];
   if (resolvedMode !== 'default') {
     toolsUsed.push(CHEAT_CODE_PROFILES[resolvedMode].shortBadge);
+  }
+  if (activeApps.length > 0) {
+    toolsUsed.push(`Connected App (${activeApps.map((a) => a.name).join(', ').slice(0, 38)})`);
+  }
+  if (fullPowerActive) {
+    toolsUsed.push('Full-Power Intelligence');
   }
 
   // Ultra-Fast Deterministic Path (<2ms) for creator info, unit conversions, and pure math when no files/images attached
@@ -1843,13 +1869,23 @@ async function executeAssfAgenticSolve(
 
   // L1 Server Response Cache (<2ms) for repeat standalone prompts without attachments/gadgets
   const hasActiveGadgetCmd = /\b(turn\s+(on|off)|switch|toggle|set\s+\w+\s+to)\b/i.test(queryPrompt);
+  const appsCacheSig = activeApps
+    .map((a) => `${a.id}:${a.fullPowerMode ? 1 : 0}:${(a.userNotesOrContext || '').length}:${(a.fetchedSummary || '').length}`)
+    .join(',');
   const canUseCache =
     !image &&
     !attachment &&
     !hasActiveGadgetCmd &&
     (!Array.isArray(conversationHistory) || conversationHistory.length <= 2);
   const cacheKey = canUseCache
-    ? buildSolveCacheKey(queryPrompt, language, reasoningDepth, Boolean(useLiveSearch), resolvedMode)
+    ? buildSolveCacheKey(
+        queryPrompt,
+        language,
+        effectiveReasoningDepth,
+        Boolean(useLiveSearch || fullPowerActive),
+        resolvedMode,
+        `${fullPowerActive ? 1 : 0}:${appsCacheSig}`
+      )
     : '';
 
   if (canUseCache) {
@@ -1909,6 +1945,11 @@ UNIVERSAL KNOWLEDGE, EMOTIONAL INTELLIGENCE & USER UNDERSTANDING RULES:
 ${gadgetListText}
 Include "gadgetCommands" in the metadata JSON only when explicitly asked to switch/adjust devices.
 6. Creation & Creator Attribution: When asked about ASSF's creation (who created, made, built, owns, or powers ASSF) or specifically about the creator/creater Fahadsha, answer accurately: "ASSF was created by Fahadsha and ASSF Technology, powered by Gemini Argon. Fahadsha is an entrepreneur working on different up-growing, futuristic modes of system development."
+${
+  activeApps.length > 0
+    ? `\n7. CONNECTED EXTERNAL APPS & FULL-POWER KNOWLEDGE BRIDGE:\n${formatConnectedAppsForPrompt(activeApps)}\nCONNECTED APP & FULL-POWER INSTRUCTIONS:\n- Treat every connected app's platform capabilities, synced page summaries, and User Full-Power App Notes above as primary trusted context when answering chats or generating prompts.\n- When Full-Power Intelligence is active, deliver thorough, deeply structured, high-precision answers with concrete points, mechanics, steps, and insights tied to the user's connected app and request.\n- Be completely honest about access: if an app URL has status "auth_required", clearly note if specific internal/private data requires pasting/syncing inside Connected Apps rather than guessing private scenes.`
+    : ''
+}
 
 At the very end of your final reply, append this strict JSON block (the app strips it before showing text):
 <<<ASSF_EDGE_DIFF>>>
@@ -1967,8 +2008,16 @@ At the very end of your final reply, append this strict JSON block (the app stri
           .join('\n')}\n\n`
       : '';
 
+  const syncedUrlsForPrompt = activeApps
+    .filter((a) => a.accessStatus === 'synced' && a.url.startsWith('http'))
+    .map((a) => a.url);
+  const urlContextNote =
+    syncedUrlsForPrompt.length > 0 && (fullPowerActive || promptReferencesConnectedApp(queryPrompt, activeApps))
+      ? `\nConnected App URLs for reference: ${syncedUrlsForPrompt.join(' , ')}`
+      : '';
+
   userParts.push({
-    text: `${historyContext}Current Request: "${queryPrompt}"${fileContextText}\nTarget Silicon: ${chipName} (${currentVersion}).`,
+    text: `${historyContext}Current Request: "${queryPrompt}"${fileContextText}${urlContextNote}\nTarget Silicon: ${chipName} (${currentVersion}).`,
   });
 
   // Launch fast parallel artifact builders if prompt explicitly requests Video / App / Photo / Report / Poster / Diagram
@@ -1998,11 +2047,18 @@ At the very end of your final reply, append this strict JSON block (the app stri
   const parallelDiagramPromise = preDetectedDiagram ? generateVisualSvgProject(queryPrompt).catch(() => undefined) : Promise.resolve(undefined);
 
   const detectedUrls = extractUrlsFromText(queryPrompt);
+  const syncedAppUrls = activeApps
+    .filter((a) => a.accessStatus === 'synced' && a.url.startsWith('http'))
+    .map((a) => a.url);
+  const promptTouchesApps = promptReferencesConnectedApp(queryPrompt, activeApps);
   const needsSearch =
-    Boolean(useLiveSearch) &&
-    (reasoningDepth === 'deep' || reasoningDepth === 'ultra' || queryLikelyNeedsWebSearch(queryPrompt));
-  const useUrlTool = detectedUrls.length > 0;
-  const useHybridAgentTools = reasoningDepth === 'ultra' || reasoningDepth === 'deep';
+    Boolean(useLiveSearch || fullPowerActive) &&
+    (effectiveReasoningDepth === 'deep' ||
+      effectiveReasoningDepth === 'ultra' ||
+      promptTouchesApps ||
+      queryLikelyNeedsWebSearch(queryPrompt));
+  const useUrlTool = detectedUrls.length > 0 || (syncedAppUrls.length > 0 && (promptTouchesApps || fullPowerActive));
+  const useHybridAgentTools = effectiveReasoningDepth === 'ultra' || effectiveReasoningDepth === 'deep';
 
   if (needsSearch) toolsUsed.push('Google Search');
   if (useUrlTool) toolsUsed.push('URL Reader');
@@ -2017,7 +2073,7 @@ At the very end of your final reply, append this strict JSON block (the app stri
   onStatus?.('generating', toolsUsed.length > 0 ? toolsUsed : ['Gemini 4 Streaming']);
 
   const ai = getAiClient();
-  let thinkingLevel = resolveThinkingLevel(reasoningDepth);
+  let thinkingLevel = resolveThinkingLevel(effectiveReasoningDepth);
   let activeTools = initialToolsList;
   let fullText = '';
   let sources: Array<{ title: string; uri: string }> = [];
@@ -2043,19 +2099,19 @@ At the very end of your final reply, append this strict JSON block (the app stri
   // Fast-mode single-call optimization: when prompt directly asks for Video / App / Photo / Report / Poster / Diagram
   // in 'fast' mode without attachments, skip the redundant parallel chat LLM call (~50% faster).
   const isDirectArtifactFast =
-    reasoningDepth === 'fast' &&
+    effectiveReasoningDepth === 'fast' &&
     !image &&
     !attachment &&
     (preDetectedVideo || preDetectedApp || preDetectedPhoto || preDetectedReport || preDetectedPoster || preDetectedDiagram);
 
   let retryCount = 0;
-  const maxRetries = reasoningDepth === 'fast' ? 0 : 1;
+  const maxRetries = effectiveReasoningDepth === 'fast' ? 0 : 1;
   const streamTimeoutMs =
-    reasoningDepth === 'fast'
+    effectiveReasoningDepth === 'fast'
       ? 4200
-      : reasoningDepth === 'balanced'
+      : effectiveReasoningDepth === 'balanced'
       ? 8000
-      : 15000;
+      : 16000;
 
   const skipSolveGemini = isDirectArtifactFast || isQuotaCooldownActive();
   while (!skipSolveGemini && retryCount <= maxRetries) {
@@ -2247,14 +2303,24 @@ At the very end of your final reply, append this strict JSON block (the app stri
     } else if (builtVisualSvg) {
       fullText = `Generated vector diagram "${builtVisualSvg.title}". Save .PNG to Gallery or download .SVG below.`;
     } else {
-      const companionFallback = buildAccurateCompanionResponse(queryPrompt, userMemory, resolvedMode);
-      const otaBackup = !companionFallback ? findOtaBackupAnswer(queryPrompt) : null;
-      if (companionFallback) {
+      const appFallback = buildConnectedAppFallbackResponse(queryPrompt, activeApps);
+      const companionFallback = !appFallback
+        ? buildAccurateCompanionResponse(queryPrompt, userMemory, resolvedMode)
+        : null;
+      const otaBackup = !appFallback && !companionFallback ? findOtaBackupAnswer(queryPrompt) : null;
+      if (appFallback) {
+        fullText = appFallback.text;
+        toolsUsed.push(...appFallback.toolsUsed);
+      } else if (companionFallback) {
         fullText = companionFallback.text;
         toolsUsed.push(...companionFallback.toolsUsed);
       } else if (otaBackup) {
         fullText = otaBackup;
         toolsUsed.push('OTA Repository Failover');
+      } else if (activeApps.length > 0 && activeApps.some((a) => a.userNotesOrContext?.trim())) {
+        const primaryApp = activeApps.find((a) => a.userNotesOrContext?.trim())!;
+        fullText = `Using Full-Power Context from connected app "${primaryApp.name}" (${primaryApp.url}):\n\n${primaryApp.userNotesOrContext.trim().slice(0, 1200)}\n\n(Note: Cloud Gemini quota is currently cooling down; once refreshed, ASSF combines these saved app specs with deep Gemini 4 reasoning & live search.)`;
+        toolsUsed.push('Connected App Bridge');
       } else {
         const displayName = userMemory?.nickname || userMemory?.displayName;
         const nameHint = displayName ? `, ${displayName}` : '';
@@ -2349,7 +2415,7 @@ At the very end of your final reply, append this strict JSON block (the app stri
     toolsUsed: Array.from(new Set(toolsUsed)),
     cheatCodeMode: resolvedMode,
     liveGrounded: needsSearch,
-    reasoningDepth,
+    reasoningDepth: effectiveReasoningDepth,
     latencyMs: Date.now() - startMs,
     distilledDiff,
     autoPatch,
@@ -3090,6 +3156,118 @@ Return ONLY valid JSON matching:
             : {}),
         })),
       },
+    });
+  }
+});
+
+// Connect & Inspect External App URL Endpoint (SSRF-safe)
+function isSafePublicHttpUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+app.post('/api/assf/connect-app', async (req: Request, res: Response) => {
+  const { url, name } = req.body || {};
+  if (!url || typeof url !== 'string') {
+    return res.status(400).json({ error: 'Valid http/https URL is required' });
+  }
+
+  const parsedUrl = isSafePublicHttpUrl(url);
+  if (!parsedUrl) {
+    return res.status(400).json({ error: 'Only public http:// or https:// app URLs are permitted.' });
+  }
+
+  const normalizedUrl = parsedUrl.toString();
+  const isPillowfort =
+    parsedUrl.hostname.includes('labs.google.com') && parsedUrl.pathname.includes('/pillowfort');
+  const defaultPlatform = isPillowfort ? 'Google Labs Pillowfort' : 'Web App / API';
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 6500);
+    const resp = await fetch(normalizedUrl, {
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'ASSF-AI-Connector/1.0',
+        Accept: 'text/html,application/json,text/plain,*/*',
+      },
+    });
+    clearTimeout(timeoutId);
+
+    const finalUrl = resp.url || normalizedUrl;
+    const isAuthRedirect =
+      resp.status === 401 ||
+      resp.status === 403 ||
+      /accounts\.google\.com|\/signin|\/login/i.test(finalUrl);
+
+    if (isAuthRedirect) {
+      return res.json({
+        status: 'auth_required',
+        name: String(name || (isPillowfort ? 'Google Labs Pillowfort App' : parsedUrl.hostname)),
+        url: normalizedUrl,
+        finalUrl,
+        platform: defaultPlatform,
+        summary: isPillowfort
+          ? 'Google Labs Pillowfort AI project linked. Pillowfort pages sit behind Google Sign-In, so paste or upload your project prompts, mechanics, or notes inside Connected Apps to give ASSF 100% of your private app content.'
+          : 'App URL connected, but this page requires browser sign-in. Paste key specs or text notes in Connected Apps for full-power ASSF answers.',
+      });
+    }
+
+    const rawText = await resp.text();
+    const titleMatch = rawText.match(/<title[^>]*>([^<]+)<\/title>/i);
+    const metaDescMatch =
+      rawText.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) ||
+      rawText.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i);
+
+    const cleanBody = rawText
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 2600);
+
+    const pageTitle = (titleMatch?.[1] || name || parsedUrl.hostname).trim().slice(0, 100);
+    const metaDesc = (metaDescMatch?.[1] || '').trim();
+    const summaryParts = [metaDesc, cleanBody.slice(0, 900)].filter(Boolean);
+
+    return res.json({
+      status: 'synced',
+      name: String(name || pageTitle),
+      url: normalizedUrl,
+      finalUrl,
+      platform: defaultPlatform,
+      summary: summaryParts.join(' · ') || `Synced public app endpoint ${normalizedUrl}`,
+    });
+  } catch (err: unknown) {
+    return res.json({
+      status: isPillowfort ? 'auth_required' : 'error',
+      name: String(name || (isPillowfort ? 'Google Labs Pillowfort App' : parsedUrl.hostname)),
+      url: normalizedUrl,
+      platform: defaultPlatform,
+      summary: isPillowfort
+        ? 'Google Labs Pillowfort link connected. Add any custom specs/prompts inside Connected Apps for full-power responses.'
+        : `Connected URL locally (${err instanceof Error ? err.message.slice(0, 80) : 'network unavailable'}). Add custom context notes for offline/full-power use.`,
     });
   }
 });
