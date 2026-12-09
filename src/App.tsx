@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import React, { Suspense, useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   CHIP_PRESETS,
   ChipSpec,
@@ -24,22 +24,41 @@ import {
 import { sound } from './services/soundEffects';
 import { Header, MainTab, type AuthUserSummary } from './components/Header';
 import { TelemetryRibbon } from './components/TelemetryRibbon';
-import { ChipPinoutSimulator } from './components/ChipPinoutSimulator';
 import { OfflineAiConsole } from './components/OfflineAiConsole';
-import { AutoOtaPipeline } from './components/AutoOtaPipeline';
-import { FirmwareExporter } from './components/FirmwareExporter';
 import { DeployModal } from './components/DeployModal';
 import { ActiveTaskType } from './components/CpuPowerWidget';
-import { FamilySubAiManager } from './components/FamilySubAiManager';
-import { AiGadgetsHub } from './components/AiGadgetsHub';
-import { PythonEngineerTools } from './components/PythonEngineerTools';
 import { EnteringSplash } from './components/EnteringSplash';
 import { GuiderVideoStudio } from './components/GuiderVideoStudio';
 import { SectionGuideBanner } from './components/SectionGuideBanner';
-import { CreatorBusinessStudio, StudioTab } from './components/CreatorBusinessStudio';
 import { LiveWorldTechBar } from './components/LiveWorldTechBar';
-import { VideoEditorPro } from './components/VideoEditorPro';
 import { LeftWorkspaceRail, type WorkspaceTabItem } from './components/LeftWorkspaceRail';
+import { OfflineIndicator } from './components/PWAInstallPrompt';
+import type { StudioTab } from './components/CreatorBusinessStudio';
+
+const VideoEditorPro = React.lazy(() =>
+  import('./components/VideoEditorPro').then((m) => ({ default: m.VideoEditorPro }))
+);
+const CreatorBusinessStudio = React.lazy(() =>
+  import('./components/CreatorBusinessStudio').then((m) => ({ default: m.CreatorBusinessStudio }))
+);
+const FamilySubAiManager = React.lazy(() =>
+  import('./components/FamilySubAiManager').then((m) => ({ default: m.FamilySubAiManager }))
+);
+const AiGadgetsHub = React.lazy(() =>
+  import('./components/AiGadgetsHub').then((m) => ({ default: m.AiGadgetsHub }))
+);
+const PythonEngineerTools = React.lazy(() =>
+  import('./components/PythonEngineerTools').then((m) => ({ default: m.PythonEngineerTools }))
+);
+const ChipPinoutSimulator = React.lazy(() =>
+  import('./components/ChipPinoutSimulator').then((m) => ({ default: m.ChipPinoutSimulator }))
+);
+const AutoOtaPipeline = React.lazy(() =>
+  import('./components/AutoOtaPipeline').then((m) => ({ default: m.AutoOtaPipeline }))
+);
+const FirmwareExporter = React.lazy(() =>
+  import('./components/FirmwareExporter').then((m) => ({ default: m.FirmwareExporter }))
+);
 import {
   subscribeAuthState,
   signInWithGmail,
@@ -101,12 +120,51 @@ function loadStoredJson<T>(key: string, fallback: T): T {
   }
 }
 
+class WorkspaceErrorBoundary extends React.Component<
+  { children: React.ReactNode; resetKey?: string },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode; resetKey?: string }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Unexpected workspace error' };
+  }
+
+  componentDidUpdate(prevProps: { resetKey?: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, message: '' });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="p-6 rounded-xl bg-slate-900 border border-rose-500/40 text-xs font-mono text-slate-200 space-y-3">
+          <div className="text-rose-300 font-bold">Recovered Workspace View</div>
+          <p className="text-slate-400">{this.state.message}</p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false, message: '' })}
+            className="px-3 py-1.5 rounded-lg bg-cyan-400 text-slate-950 font-semibold"
+          >
+            Reload Section
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   const [showSplash, setShowSplash] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<MainTab>('console');
   const [isGuideOpen, setIsGuideOpen] = useState<boolean>(false);
   const [guideInitialChapter, setGuideInitialChapter] = useState<string>('console');
-  const [isBannerCollapsed, setIsBannerCollapsed] = useState<boolean>(false);
+  const [isBannerCollapsed, setIsBannerCollapsed] = useState<boolean>(true);
   const [hardwareSubTab, setHardwareSubTab] = useState<'silicon' | 'ota' | 'firmware'>('silicon');
   const [selectedChipId, setSelectedChipId] = useState<string>('esp32-s3');
   const selectedChip: ChipSpec = CHIP_PRESETS[selectedChipId] || CHIP_PRESETS['esp32-s3'];
@@ -159,7 +217,7 @@ export default function App() {
   const [livePulseItems, setLivePulseItems] = useState<LivePulseItem[]>([]);
   const [livePulseSources, setLivePulseSources] = useState<GroundingSource[]>([]);
   const [pulseVersionTag, setPulseVersionTag] = useState<string>(() =>
-    loadStoredJson<string>(STORAGE_KEYS.firmwareVersion, 'v1.3.0-pulse')
+    loadStoredJson<string>(STORAGE_KEYS.firmwareVersion, 'v5.0.0-pulse')
   );
   const [lastPulseSyncAt, setLastPulseSyncAt] = useState<string | null>(null);
   const [isPulseSyncing, setIsPulseSyncing] = useState<boolean>(false);
@@ -358,6 +416,9 @@ export default function App() {
     setWorkspaceTabs((prev) => [...prev, newTab]);
     setActiveWorkspaceTabId(newTab.id);
     setActiveTab('console');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
     sound.playFlashTick();
   }, [workspaceTabs]);
 
@@ -377,6 +438,9 @@ export default function App() {
       setActiveTab(kind === 'video' ? 'video' : 'console');
       setIsNewTabModalOpen(false);
       setNewTabTitleInput('');
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
       sound.playOtaSuccess();
     },
     [workspaceTabs]
@@ -385,22 +449,23 @@ export default function App() {
   const handleSelectWorkspaceTab = useCallback((tab: WorkspaceTabItem) => {
     setActiveWorkspaceTabId(tab.id);
     setActiveTab(tab.kind === 'video' ? 'video' : 'console');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
     sound.playFlashTick();
   }, []);
 
   const handleCloseWorkspaceTab = useCallback(
     (id: string) => {
-      setWorkspaceTabs((prev) => {
-        if (prev.length <= 1) return prev;
-        const next = prev.filter((t) => t.id !== id);
-        if (activeWorkspaceTabId === id && next.length > 0) {
-          setActiveWorkspaceTabId(next[0].id);
-          setActiveTab(next[0].kind === 'video' ? 'video' : 'console');
-        }
-        return next;
-      });
+      if (workspaceTabs.length <= 1) return;
+      const next = workspaceTabs.filter((t) => t.id !== id);
+      setWorkspaceTabs(next);
+      if (activeWorkspaceTabId === id && next.length > 0) {
+        setActiveWorkspaceTabId(next[0].id);
+        setActiveTab(next[0].kind === 'video' ? 'video' : 'console');
+      }
     },
-    [activeWorkspaceTabId]
+    [workspaceTabs, activeWorkspaceTabId]
   );
 
   const activeWorkspaceTab = useMemo(
@@ -543,7 +608,7 @@ export default function App() {
     let active = true;
 
     const runEvolutionTick = async () => {
-      let nextVer = `v4.2.${Math.floor(Date.now() / 1000) % 100000}`;
+      let nextVer = `v5.0.${Math.floor(Date.now() / 1000) % 100000}`;
       try {
         const res = await fetch('/api/assf/version-tick');
         if (res.ok) {
@@ -767,6 +832,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-cyan-500/30 selection:text-cyan-200">
+      <OfflineIndicator />
       <EnteringSplash isVisible={showSplash} onComplete={() => setShowSplash(false)} />
 
       {/* 3-zone Header Contract */}
@@ -976,193 +1042,204 @@ export default function App() {
             }}
           />
 
-          {activeTab === 'console' && (
-            <OfflineAiConsole
-              engine={engine}
-              chip={selectedChip}
-              isAirGapped={isAirGapped}
-              currentVersion={currentVersion}
-              familyName={familyName}
-              members={members}
-              activeMember={activeMember}
-              onSelectMember={(id) => handleSelectMember(id, false)}
-              gadgets={gadgets}
-              onApplyGadgetCommands={handleApplyGadgetCommands}
-              onLogFamilyActivity={(summary, cat) => logFamilyActivity(summary, cat)}
-              queuedPrompt={queuedConsolePrompt}
-              onClearQueuedPrompt={() => setQueuedConsolePrompt(null)}
-              onInferenceStart={handleInferenceStart}
-              onInferenceExecuted={handleInferenceExecuted}
-              onOpenInBuilder={(app) => {
-                setIncomingBuilderApp(app);
-                setActiveTab('studio');
-              }}
-              onOpenInVideoStudio={(video) => {
-                setIncomingVideoProject(video);
-                setActiveTab('video');
-              }}
-              onOpenInStudioTask={(tab, prompt) => {
-                setIncomingStudioTask({ tab, prompt });
-                setActiveTab('studio');
-              }}
-              onAiEvolved={(trigger, response, category, nextPatchVersion) => {
-                setKnowledgeVersion((v) => v + 1);
-                persistEvolvedRules(
-                  [{ trigger, response, category: category || 'General' }],
-                  nextPatchVersion
-                );
-              }}
-              activeProjectId={
-                activeWorkspaceTab?.kind === 'chat' ? activeWorkspaceTab.id : 'default'
+          <WorkspaceErrorBoundary resetKey={`${activeTab}-${activeWorkspaceTabId}-${hardwareSubTab}`}>
+            <Suspense
+              fallback={
+                <div className="p-8 rounded-xl bg-slate-900/60 border border-slate-800 text-center text-xs font-mono text-cyan-300">
+                  Loading ASSF v5.0 workspace module...
+                </div>
               }
-              activeProjectTitle={
-                activeWorkspaceTab?.kind === 'chat' ? activeWorkspaceTab.title : 'Main AI Chat'
-              }
-              onRequestNewProject={handleCreateNewProject}
-              onRequestNewTab={() => setIsNewTabModalOpen(true)}
-              userMemory={userMemory}
-              onUpdateUserMemory={handleUpdateUserMemory}
-              authUser={authUser}
-              onSignInGmail={handleSignInGmail}
-              isAuthSigningIn={isAuthSigningIn}
-            />
-          )}
+            >
+              {activeTab === 'console' && (
+                <OfflineAiConsole
+                  engine={engine}
+                  chip={selectedChip}
+                  isAirGapped={isAirGapped}
+                  currentVersion={currentVersion}
+                  familyName={familyName}
+                  members={members}
+                  activeMember={activeMember}
+                  onSelectMember={(id) => handleSelectMember(id, false)}
+                  gadgets={gadgets}
+                  onApplyGadgetCommands={handleApplyGadgetCommands}
+                  onLogFamilyActivity={(summary, cat) => logFamilyActivity(summary, cat)}
+                  queuedPrompt={queuedConsolePrompt}
+                  onClearQueuedPrompt={() => setQueuedConsolePrompt(null)}
+                  onInferenceStart={handleInferenceStart}
+                  onInferenceExecuted={handleInferenceExecuted}
+                  onOpenInBuilder={(app) => {
+                    setIncomingBuilderApp(app);
+                    setActiveTab('studio');
+                  }}
+                  onOpenInVideoStudio={(video) => {
+                    setIncomingVideoProject(video);
+                    setActiveTab('video');
+                  }}
+                  onOpenInStudioTask={(tab, prompt) => {
+                    setIncomingStudioTask({ tab, prompt });
+                    setActiveTab('studio');
+                  }}
+                  onAiEvolved={(trigger, response, category, nextPatchVersion) => {
+                    setKnowledgeVersion((v) => v + 1);
+                    persistEvolvedRules(
+                      [{ trigger, response, category: category || 'General' }],
+                      nextPatchVersion
+                    );
+                  }}
+                  activeProjectId={
+                    activeWorkspaceTab?.kind === 'chat' ? activeWorkspaceTab.id : 'default'
+                  }
+                  activeProjectTitle={
+                    activeWorkspaceTab?.kind === 'chat' ? activeWorkspaceTab.title : 'Main AI Chat'
+                  }
+                  onRequestNewProject={handleCreateNewProject}
+                  onRequestNewTab={() => setIsNewTabModalOpen(true)}
+                  userMemory={userMemory}
+                  onUpdateUserMemory={handleUpdateUserMemory}
+                  authUser={authUser}
+                  onSignInGmail={handleSignInGmail}
+                  isAuthSigningIn={isAuthSigningIn}
+                />
+              )}
 
-          {activeTab === 'video' && (
-            <VideoEditorPro
-              key={activeWorkspaceTab?.kind === 'video' ? activeWorkspaceTab.id : 'video-main'}
-              isAirGapped={isAirGapped}
-              incomingVideo={incomingVideoProject}
-              onClearIncomingVideo={() => setIncomingVideoProject(null)}
-              onLogActivity={(summary, cat) => logFamilyActivity(summary, cat)}
-            />
-          )}
+              {activeTab === 'video' && (
+                <VideoEditorPro
+                  key={activeWorkspaceTab?.kind === 'video' ? activeWorkspaceTab.id : 'video-main'}
+                  isAirGapped={isAirGapped}
+                  incomingVideo={incomingVideoProject}
+                  onClearIncomingVideo={() => setIncomingVideoProject(null)}
+                  onLogActivity={(summary, cat) => logFamilyActivity(summary, cat)}
+                />
+              )}
 
-          {activeTab === 'studio' && (
-            <CreatorBusinessStudio
-              isAirGapped={isAirGapped}
-              onLogActivity={(summary, cat) => logFamilyActivity(summary, cat)}
-              incomingApp={incomingBuilderApp}
-              onClearIncomingApp={() => setIncomingBuilderApp(null)}
-              incomingStudioTask={incomingStudioTask}
-              onClearIncomingTask={() => setIncomingStudioTask(null)}
-            />
-          )}
+              {activeTab === 'studio' && (
+                <CreatorBusinessStudio
+                  isAirGapped={isAirGapped}
+                  onLogActivity={(summary, cat) => logFamilyActivity(summary, cat)}
+                  incomingApp={incomingBuilderApp}
+                  onClearIncomingApp={() => setIncomingBuilderApp(null)}
+                  incomingStudioTask={incomingStudioTask}
+                  onClearIncomingTask={() => setIncomingStudioTask(null)}
+                />
+              )}
 
-        {activeTab === 'family' && (
-          <FamilySubAiManager
-            familyName={familyName}
-            onUpdateFamilyName={(name) => {
-              setFamilyName(name);
-              logFamilyActivity(`Renamed Live Family AI Network to "${name}"`, 'family');
-            }}
-            members={members}
-            activeMemberId={activeMember.id}
-            onSelectMember={handleSelectMember}
-            onAddMember={handleAddMember}
-            onRemoveMember={handleRemoveMember}
-            activityFeed={activityFeed}
-            onPostFamilyNotice={(notice) => logFamilyActivity(notice, 'family')}
-          />
-        )}
+              {activeTab === 'family' && (
+                <FamilySubAiManager
+                  familyName={familyName}
+                  onUpdateFamilyName={(name) => {
+                    setFamilyName(name);
+                    logFamilyActivity(`Renamed Live Family AI Network to "${name}"`, 'family');
+                  }}
+                  members={members}
+                  activeMemberId={activeMember.id}
+                  onSelectMember={handleSelectMember}
+                  onAddMember={handleAddMember}
+                  onRemoveMember={handleRemoveMember}
+                  activityFeed={activityFeed}
+                  onPostFamilyNotice={(notice) => logFamilyActivity(notice, 'family')}
+                />
+              )}
 
-        {activeTab === 'gadgets' && (
-          <AiGadgetsHub
-            gadgets={gadgets}
-            activeMember={activeMember}
-            onToggleGadget={handleToggleGadget}
-            onUpdateGadgetMetric={handleUpdateGadgetMetric}
-            onRunAiGadgetCommand={handleRunAiGadgetCommand}
-            onAskConsoleDiagnostics={(g) =>
-              openPromptInConsole(
-                `Inspect ${g.name} in ${g.zone} (currently ${g.isOn ? 'ON' : 'OFF'}, ${g.metricLabel}: ${g.metricValue} ${g.unit}, ${g.powerWatts}W). Check safety, efficiency, and optimal settings.`
-              )
-            }
-          />
-        )}
+              {activeTab === 'gadgets' && (
+                <AiGadgetsHub
+                  gadgets={gadgets}
+                  activeMember={activeMember}
+                  onToggleGadget={handleToggleGadget}
+                  onUpdateGadgetMetric={handleUpdateGadgetMetric}
+                  onRunAiGadgetCommand={handleRunAiGadgetCommand}
+                  onAskConsoleDiagnostics={(g) =>
+                    openPromptInConsole(
+                      `Inspect ${g.name} in ${g.zone} (currently ${g.isOn ? 'ON' : 'OFF'}, ${g.metricLabel}: ${g.metricValue} ${g.unit}, ${g.powerWatts}W). Check safety, efficiency, and optimal settings.`
+                    )
+                  }
+                />
+              )}
 
-        {activeTab === 'python' && (
-          <PythonEngineerTools onAskAssfPython={openPromptInConsole} />
-        )}
+              {activeTab === 'python' && (
+                <PythonEngineerTools onAskAssfPython={openPromptInConsole} />
+              )}
 
-        {activeTab === 'hardware' && (
-          <div className="space-y-6">
-            {/* Hardware Sub-Navigation */}
-            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-lg">
-              <button
-                type="button"
-                onClick={() => setHardwareSubTab('silicon')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  hardwareSubTab === 'silicon'
-                    ? 'bg-cyan-400 text-slate-950 font-semibold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Cpu className="w-3.5 h-3.5" />
-                <span>Silicon & Pinout</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setHardwareSubTab('ota')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  hardwareSubTab === 'ota'
-                    ? 'bg-cyan-400 text-slate-950 font-semibold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Auto-OTA Pipeline</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setHardwareSubTab('firmware')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  hardwareSubTab === 'firmware'
-                    ? 'bg-cyan-400 text-slate-950 font-semibold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>C++ Firmware & Knowledge Export</span>
-              </button>
-            </div>
+              {activeTab === 'hardware' && (
+                <div className="space-y-6">
+                  {/* Hardware Sub-Navigation */}
+                  <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-900 border border-slate-800 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setHardwareSubTab('silicon')}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                        hardwareSubTab === 'silicon'
+                          ? 'bg-cyan-400 text-slate-950 font-semibold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <Cpu className="w-3.5 h-3.5" />
+                      <span>Silicon & Pinout</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHardwareSubTab('ota')}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                        hardwareSubTab === 'ota'
+                          ? 'bg-cyan-400 text-slate-950 font-semibold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Auto-OTA Pipeline</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHardwareSubTab('firmware')}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                        hardwareSubTab === 'firmware'
+                          ? 'bg-cyan-400 text-slate-950 font-semibold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>C++ Firmware & Knowledge Export</span>
+                    </button>
+                  </div>
 
-            {hardwareSubTab === 'silicon' && (
-              <ChipPinoutSimulator
-                selectedChip={selectedChip}
-                onSelectChip={(c) => setSelectedChipId(c.id)}
-                activePartition={activePartition}
-                currentVersion={currentVersion}
-                sramUsedKb={sramUsedKb}
-                lastLatencyMs={lastLatencyMs}
-              />
-            )}
+                  {hardwareSubTab === 'silicon' && (
+                    <ChipPinoutSimulator
+                      selectedChip={selectedChip}
+                      onSelectChip={(c) => setSelectedChipId(c.id)}
+                      activePartition={activePartition}
+                      currentVersion={currentVersion}
+                      sramUsedKb={sramUsedKb}
+                      lastLatencyMs={lastLatencyMs}
+                    />
+                  )}
 
-            {hardwareSubTab === 'ota' && (
-              <AutoOtaPipeline
-                engine={engine}
-                chip={selectedChip}
-                activePartition={activePartition}
-                setActivePartition={setActivePartition}
-                currentVersion={currentVersion}
-                setCurrentVersion={setCurrentVersion}
-                otaState={otaState}
-                setOtaState={setOtaState}
-                autoSyncEnabled={autoSyncEnabled}
-                setAutoSyncEnabled={setAutoSyncEnabled}
-              />
-            )}
+                  {hardwareSubTab === 'ota' && (
+                    <AutoOtaPipeline
+                      engine={engine}
+                      chip={selectedChip}
+                      activePartition={activePartition}
+                      setActivePartition={setActivePartition}
+                      currentVersion={currentVersion}
+                      setCurrentVersion={setCurrentVersion}
+                      otaState={otaState}
+                      setOtaState={setOtaState}
+                      autoSyncEnabled={autoSyncEnabled}
+                      setAutoSyncEnabled={setAutoSyncEnabled}
+                      userMemory={userMemory}
+                    />
+                  )}
 
-            {hardwareSubTab === 'firmware' && (
-              <FirmwareExporter
-                chip={selectedChip}
-                knowledge={knowledge}
-                currentVersion={currentVersion}
-                onAddKnowledge={handleAddKnowledge}
-              />
-            )}
-          </div>
-        )}
+                  {hardwareSubTab === 'firmware' && (
+                    <FirmwareExporter
+                      chip={selectedChip}
+                      knowledge={knowledge}
+                      currentVersion={currentVersion}
+                      onAddKnowledge={handleAddKnowledge}
+                    />
+                  )}
+                </div>
+              )}
+            </Suspense>
+          </WorkspaceErrorBoundary>
         </main>
       </div>
 

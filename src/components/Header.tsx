@@ -228,8 +228,8 @@ export const Header: React.FC<HeaderProps> = ({
             className="px-3.5 py-2 text-xs font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 rounded-lg transition-colors shadow-sm shadow-cyan-950 whitespace-nowrap flex items-center gap-1.5 shrink-0"
           >
             <ShieldCheck className="w-4 h-4" />
-            <span className="hidden sm:inline">Deploy to Chip</span>
-            <span className="sm:hidden">Deploy</span>
+            <span className="hidden sm:inline">Publish / Deploy</span>
+            <span className="sm:hidden">Publish</span>
           </button>
         </div>
       </div>

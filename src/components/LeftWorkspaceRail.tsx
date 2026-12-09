@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { MainTab, type AuthUserSummary } from './Header';
+import { PWAInstallButton } from './PWAInstallPrompt';
 import {
   Terminal,
   Film,
@@ -238,8 +239,9 @@ export const LeftWorkspaceRail: React.FC<LeftWorkspaceRailProps> = ({
         </div>
       </div>
 
-      {/* Bottom Left: Gmail Account Icon */}
-      <div className="p-2 border-t border-slate-800/70">
+      {/* Bottom Left: PWA Install + Gmail Account Icon */}
+      <div className="p-2 border-t border-slate-800/70 space-y-2">
+        <PWAInstallButton compact={!isExpanded} label="Install App" />
         {authUser ? (
           <div className={`flex items-center ${isExpanded ? 'justify-between gap-2 px-1' : 'flex-col gap-1.5'}`}>
             <div className="flex items-center gap-2 min-w-0" title={authUser.email || 'Signed in'}>

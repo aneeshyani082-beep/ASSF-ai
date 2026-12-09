@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { EdgeInferenceEngine } from '../services/edgeInferenceEngine';
 import { parseOfflineGadgetCommands } from '../services/familyAndGadgetDefaults';
 import { buildOfflineAdaptiveApp, isBuildRequestPrompt } from '../services/appBuilderFallback';
@@ -38,6 +38,7 @@ import {
   parseCheatCodeInput,
 } from '../utils/cheatCodes';
 import {
+  buildUserProfileKnowledgeDelta,
   extractUserMemoryUpdates,
   type UserMood,
   type UserProfileMemory,
@@ -92,6 +93,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Plus,
+  Wand2,
 } from 'lucide-react';
 
 interface OfflineAiConsoleProps {
@@ -216,14 +218,20 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     };
   });
 
-  const messages = threadsByMember[threadKey] || [
-    {
-      ...createMemberWelcome(activeMember, familyName, chip, currentVersionRef.current),
-      text: activeProjectTitle && activeProjectId !== 'default'
-        ? `[${activeProjectTitle} · ${activeMember.subAiName} · ${currentVersionRef.current}]\nFresh AI project workspace ready${userMemory?.nickname || userMemory?.displayName ? ` for ${userMemory.nickname || userMemory.displayName}` : ''}. Ask anything, generate photos/videos, or build interactive apps.`
-        : createMemberWelcome(activeMember, familyName, chip, currentVersionRef.current).text,
-    },
-  ];
+  const initialThreadMessages = useMemo((): ChatMessage[] => {
+    const welcome = createMemberWelcome(activeMember, familyName, chip, currentVersionRef.current);
+    if (activeProjectTitle && activeProjectId !== 'default') {
+      return [
+        {
+          ...welcome,
+          text: `[${activeProjectTitle} · ${activeMember.subAiName} · ${currentVersionRef.current}]\nFresh AI project workspace ready${userMemory?.nickname || userMemory?.displayName ? ` for ${userMemory.nickname || userMemory.displayName}` : ''}. Ask anything, generate photos/videos, or build interactive apps.`,
+        },
+      ];
+    }
+    return [welcome];
+  }, [activeMember, familyName, chip, activeProjectId, activeProjectTitle, userMemory?.nickname, userMemory?.displayName]);
+
+  const messages = threadsByMember[threadKey] || initialThreadMessages;
 
   // Persist compact text chat history per project & sub-AI across tabs/reloads
   useEffect(() => {
@@ -248,20 +256,19 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   const setMessagesForActiveMember = useCallback(
     (updater: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => {
       setThreadsByMember((prev) => {
-        const current = prev[threadKey] || [
-          createMemberWelcome(activeMember, familyName, chip, currentVersionRef.current),
-        ];
+        const current = prev[threadKey] || initialThreadMessages;
         const next = typeof updater === 'function' ? updater(current) : updater;
         return { ...prev, [threadKey]: next };
       });
     },
-    [threadKey, activeMember, familyName, chip]
+    [threadKey, initialThreadMessages]
   );
 
   const [selectedLangCode, setSelectedLangCode] = useState<string>(activeMember.languageCode || 'auto');
   const [customLanguageInput, setCustomLanguageInput] = useState<string>(activeMember.customLanguage || '');
   const [isMemoryModalOpen, setIsMemoryModalOpen] = useState<boolean>(false);
   const [memoryDraft, setMemoryDraft] = useState<UserProfileMemory>(userMemory || {});
+  const [isPushingProfileUpdate, setIsPushingProfileUpdate] = useState<boolean>(false);
 
   useEffect(() => {
     setMemoryDraft(userMemory || {});
@@ -274,6 +281,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
 
   const [input, setInput] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isEnhancingPrompt, setIsEnhancingPrompt] = useState(false);
   const [useFrontierSolver, setUseFrontierSolver] = useState(true);
   const [useLiveSearch, setUseLiveSearch] = useState(true);
   const [reasoningDepth, setReasoningDepth] = useState<'fast' | 'balanced' | 'deep' | 'ultra'>('deep');
@@ -397,20 +405,32 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     `[UART:115200] MULTIMODAL: Vision DVP, PDF/Doc/Code Reader, WebAudio I2S, INT8 ALU`,
   ]);
 
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const prevThreadKeyRef = useRef<string>(threadKey);
+  const prevMessageCountRef = useRef<number>(messages.length);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recognitionRef = useRef<any>(null);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, isProcessing, attachedImage]);
+    const container = messagesContainerRef.current;
+    if (!container) return;
+
+    if (prevThreadKeyRef.current !== threadKey) {
+      prevThreadKeyRef.current = threadKey;
+      prevMessageCountRef.current = messages.length;
+      container.scrollTop = container.scrollHeight;
+      return;
+    }
+
+    if (messages.length > prevMessageCountRef.current || isProcessing) {
+      prevMessageCountRef.current = messages.length;
+      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+    }
+  }, [threadKey, messages.length, isProcessing]);
 
   // Clean up media streams and speech on unmount
   useEffect(() => {
@@ -774,8 +794,15 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     ) {
       onUpdateUserMemory?.(extracted.next, extracted.learnedFields);
       if (extracted.learnedFields.length > 0) {
-        setFlashSyncToast(`Remembered about you: ${extracted.learnedFields.join(' · ')}`);
-        setTimeout(() => setFlashSyncToast(null), 3200);
+        const profDelta = buildUserProfileKnowledgeDelta(
+          extracted.next,
+          currentVersionRef.current,
+          chip.name
+        );
+        engine.applyOtaPatch(profDelta.version, profDelta.deltaItems);
+        onAiEvolved?.(profDelta.trigger, profDelta.response, profDelta.category, profDelta.version);
+        setFlashSyncToast(`Updated ASSF (${profDelta.version}) with your info: ${extracted.learnedFields.join(' · ')}`);
+        setTimeout(() => setFlashSyncToast(null), 3600);
       }
     }
 
@@ -844,7 +871,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     // Connected Streaming Frontier Reasoning & Autonomous Multi-Tool Execution
     const activeApps = getActiveConnectedApps(connectedApps);
     const effectiveDepthForTurn: 'fast' | 'balanced' | 'deep' | 'ultra' =
-      fullPowerMode && (reasoningDepth === 'fast' || reasoningDepth === 'balanced') ? 'deep' : reasoningDepth;
+      fullPowerMode && (reasoningDepth === 'fast' || reasoningDepth === 'balanced') ? 'ultra' : reasoningDepth;
     const appsSig = activeApps
       .map((a) => `${a.id}:${a.fullPowerMode ? 1 : 0}:${(a.userNotesOrContext || '').length}`)
       .join(',');
@@ -889,10 +916,12 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       const abortController = new AbortController();
       const abortTimeoutMs =
         effectiveDepthForTurn === 'fast'
-          ? 7000
-          : effectiveDepthForTurn === 'balanced'
           ? 12000
-          : 20000;
+          : effectiveDepthForTurn === 'balanced'
+          ? 20000
+          : effectiveDepthForTurn === 'deep'
+          ? 32000
+          : 45000;
       const abortTimer = setTimeout(() => abortController.abort(), abortTimeoutMs);
 
       try {
@@ -917,7 +946,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
             familyName,
             activeMember,
             gadgets,
-            conversationHistory: messages.slice(-6),
+            conversationHistory: messages.slice(-12),
             useLiveSearch: Boolean(useLiveSearch || fullPowerMode),
             reasoningDepth: effectiveDepthForTurn,
             cheatCodeMode: resolvedCheatMode,
@@ -926,8 +955,6 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
             fullPowerMode,
           }),
         });
-
-        clearTimeout(abortTimer);
 
         if (!res.ok || !res.body) {
           throw new Error(`Stream gateway HTTP ${res.status}`);
@@ -941,7 +968,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
         let streamTools: string[] = [];
 
         const processEventBlock = (block: string) => {
-          const lines = block.split('\n');
+          const lines = block.split(/\r?\n/);
           let evtName = 'message';
           let dataRaw = '';
           for (const line of lines) {
@@ -979,13 +1006,14 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
-          const parts = buffer.split('\n\n');
+          const parts = buffer.split(/\r?\n\r?\n/);
           buffer = parts.pop() || '';
           for (const p of parts) {
             processEventBlock(p);
           }
         }
         if (buffer.trim()) processEventBlock(buffer);
+        clearTimeout(abortTimer);
 
         if (!finalPayload) {
           throw new Error('Incomplete response from stream');
@@ -1550,6 +1578,56 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       ? promptCatalog
       : promptCatalog.filter((p) => p.category === selectedCategory);
 
+  const handleEnhancePrompt = useCallback(async () => {
+    const raw = input.trim();
+    if (!raw || isEnhancingPrompt || isProcessing) return;
+    setIsEnhancingPrompt(true);
+    sound.playFlashTick();
+    try {
+      const activeApps = getActiveConnectedApps(connectedApps);
+      if (isAirGapped) {
+        const appNote =
+          activeApps.length > 0
+            ? ` Include full-power context from connected apps (${activeApps.map((a) => a.name).join(', ')}).`
+            : '';
+        setInput(
+          `${raw} — Provide accurate step-by-step analysis, formulas or code if helpful, and clear actionable next steps.${appNote}`
+        );
+        return;
+      }
+      const res = await fetch('/api/assf/enhance-prompt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: raw,
+          connectedApps: activeApps,
+          userMemory,
+          language: selectedLangCode === 'custom' ? customLanguageInput : selectedLangCode,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.enhancedPrompt === 'string' && data.enhancedPrompt.trim()) {
+          setInput(data.enhancedPrompt.trim());
+          sound.playOtaSuccess();
+        }
+      }
+    } catch {
+      setInput(`${raw} — Provide accurate, thorough, structured details and actionable examples.`);
+    } finally {
+      setIsEnhancingPrompt(false);
+    }
+  }, [
+    input,
+    isEnhancingPrompt,
+    isProcessing,
+    isAirGapped,
+    connectedApps,
+    userMemory,
+    selectedLangCode,
+    customLanguageInput,
+  ]);
+
   return (
     <div className="space-y-4">
       {/* Hidden File Inputs for Image & Document Upload */}
@@ -1688,7 +1766,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                 setUseFrontierSolver(true);
                 setUseLiveSearch(true);
                 if (reasoningDepth === 'fast' || reasoningDepth === 'balanced') {
-                  setReasoningDepth('deep');
+                  setReasoningDepth('ultra');
                 }
               }
             }}
@@ -1763,9 +1841,9 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                   title="Choose response speed vs multi-tool agent reasoning depth"
                 >
                   <option value="fast" className="bg-slate-950 text-white">⚡ Ultra-Fast Stream</option>
-                  <option value="balanced" className="bg-slate-950 text-white">⚖️ Balanced</option>
-                  <option value="deep" className="bg-slate-950 text-white">🧠 Deep Tools</option>
-                  <option value="ultra" className="bg-slate-950 text-white">🚀 Agentic Max</option>
+                  <option value="balanced" className="bg-slate-950 text-white">⚖️ Balanced Pro</option>
+                  <option value="deep" className="bg-slate-950 text-white">🧠 Deep Verify (HIGH)</option>
+                  <option value="ultra" className="bg-slate-950 text-white">🚀 Frontier Max (XHIGH + Critic)</option>
                 </select>
               </label>
 
@@ -2020,7 +2098,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                   setUseFrontierSolver(true);
                   setUseLiveSearch(true);
                   if (reasoningDepth === 'fast' || reasoningDepth === 'balanced') {
-                    setReasoningDepth('deep');
+                    setReasoningDepth('ultra');
                   }
                   setIsAppsModalOpen(false);
                   handleSend(
@@ -2136,12 +2214,23 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Interests &amp; Personal Notes</label>
+                <label className="block text-[11px] text-slate-400 mb-1">Interests &amp; Hobbies</label>
                 <input
                   value={memoryDraft.interests || ''}
                   onChange={(e) => setMemoryDraft((d) => ({ ...d, interests: e.target.value }))}
                   placeholder="e.g., Robotics, AI filmmaking, cricket, lo-fi music"
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Personal Notes / Skills / AI Context</label>
+                <textarea
+                  rows={2}
+                  value={memoryDraft.notes || ''}
+                  onChange={(e) => setMemoryDraft((d) => ({ ...d, notes: e.target.value }))}
+                  placeholder="Any custom facts, skills, coding stack, location, or instructions ASSF should always apply..."
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-cyan-400 resize-none"
                 />
               </div>
 
@@ -2166,16 +2255,74 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      onUpdateUserMemory?.({ ...memoryDraft, updatedAt: new Date().toISOString() }, ['Profile Updated']);
+                    disabled={isPushingProfileUpdate}
+                    onClick={async () => {
+                      const nextMem: UserProfileMemory = {
+                        ...memoryDraft,
+                        ...(authUser?.email ? { email: authUser.email } : {}),
+                        ...(authUser?.displayName && !memoryDraft.displayName
+                          ? { displayName: authUser.displayName }
+                          : {}),
+                        updatedAt: new Date().toISOString(),
+                      };
+                      onUpdateUserMemory?.(nextMem, ['Profile Updated']);
+                      setIsPushingProfileUpdate(true);
+
+                      const localDelta = buildUserProfileKnowledgeDelta(
+                        nextMem,
+                        currentVersionRef.current,
+                        chip.name
+                      );
+                      let appliedVersion = localDelta.version;
+                      let appliedResponse = localDelta.response;
+                      let appliedTrigger = localDelta.trigger;
+                      let appliedItems = localDelta.deltaItems;
+
+                      if (!isAirGapped) {
+                        try {
+                          const res = await fetch('/api/edge/compile-update', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              domain: 'personalized-user',
+                              currentVersion: currentVersionRef.current,
+                              targetChip: chip.name,
+                              userMemory: nextMem,
+                            }),
+                          });
+                          if (res.ok) {
+                            const data = await res.json();
+                            if (data?.patch?.version && Array.isArray(data?.patch?.knowledgeDelta)) {
+                              appliedVersion = String(data.patch.version);
+                              appliedItems = data.patch.knowledgeDelta;
+                              appliedResponse =
+                                data.patch.knowledgeDelta[0]?.responseTemplate || localDelta.response;
+                              appliedTrigger =
+                                data.patch.knowledgeDelta[0]?.triggerPattern || localDelta.trigger;
+                            }
+                          }
+                        } catch {
+                          // Cleanly keep local deterministic profile delta
+                        }
+                      }
+
+                      engine.applyOtaPatch(appliedVersion, appliedItems);
+                      onAiEvolved?.(appliedTrigger, appliedResponse, 'General', appliedVersion);
+                      onLogFamilyActivity(
+                        `Updated ASSF (${appliedVersion}) with personal info for ${nextMem.nickname || nextMem.displayName || activeMember.name}`,
+                        'engineering'
+                      );
+
+                      setIsPushingProfileUpdate(false);
                       setIsMemoryModalOpen(false);
                       sound.playOtaSuccess();
-                      setFlashSyncToast('Saved your personal ASSF memory profile');
-                      setTimeout(() => setFlashSyncToast(null), 2600);
+                      setFlashSyncToast(`Updated ASSF (${appliedVersion}) with your personal info`);
+                      setTimeout(() => setFlashSyncToast(null), 3200);
                     }}
-                    className="px-4 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold"
+                    className="px-4 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 disabled:opacity-60 text-slate-950 font-semibold flex items-center gap-1.5"
                   >
-                    Save Profile
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{isPushingProfileUpdate ? 'Updating AI...' : 'Save & Push AI Update'}</span>
                   </button>
                 </div>
               </div>
@@ -2304,12 +2451,12 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
         </div>
       )}
 
-      {/* Main Console Box */}
-      <div className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden flex flex-col h-[560px]">
+      {/* Main Console Box — Full-Height Non-Clipping Workspace */}
+      <div className="bg-slate-900/60 border border-slate-800 rounded-xl flex flex-col min-h-[640px]">
         {/* Terminal Header */}
-        <div className="bg-slate-950 px-4 py-2.5 border-b border-slate-800 flex items-center justify-between text-xs font-mono text-slate-400">
+        <div className="bg-slate-950 px-4 py-2.5 border-b border-slate-800 rounded-t-xl flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-slate-400">
           <div className="flex items-center gap-2">
-            <Terminal className="w-4 h-4 text-cyan-400" />
+            <Terminal className="w-4 h-4 text-cyan-400 shrink-0" />
             <span className="text-slate-200 font-semibold">{activeMember.subAiName} · {chip.name}</span>
             <span className="text-slate-600">·</span>
             <span className="text-cyan-400">{activeLanguageLabel}</span>
@@ -2329,12 +2476,15 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
               </div>
             )}
             <span className="text-slate-500 text-[11px]">Core: {chip.clockMhz} MHz</span>
-            <span className="text-emerald-400 font-medium">INT8 GEMM ONLINE</span>
+            <span className="text-emerald-400 font-medium">ASSF v5.0 ONLINE</span>
           </div>
         </div>
 
         {/* Messages Stream */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 font-mono text-xs">
+        <div
+          ref={messagesContainerRef}
+          className="flex-1 min-h-[340px] max-h-[60vh] overflow-y-auto p-4 space-y-4 font-mono text-xs"
+        >
           {messages.map((msg, msgIdx) => (
             <div
               key={msg.id}
@@ -2882,96 +3032,137 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
         </div>
 
         {/* Input Bar with Camera, Photo Upload, Document/Code Upload, Mic, and Send */}
-        <div className="p-3 bg-slate-950 border-t border-slate-800 flex items-center gap-2">
-          {/* Camera Access Option */}
-          <button
-            type="button"
-            onClick={openCamera}
-            className="px-2.5 py-2 bg-slate-900 hover:bg-slate-800 text-purple-300 hover:text-purple-200 border border-purple-500/40 rounded-lg transition-colors shrink-0 flex items-center gap-1.5 text-xs font-medium"
-            title="Open Camera Viewfinder to snap a photo"
-          >
-            <Camera className="w-4 h-4" />
-            <span className="hidden sm:inline">Camera</span>
-          </button>
+        {/* Full-Context Sending Composer — All Icons & Context Visible Without Clipping */}
+        <div className="p-3 bg-slate-950 border-t border-slate-800 rounded-b-xl space-y-2.5 shrink-0">
+          {/* Primary Prompt Input + Enhance & Send Actions */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSend();
+              }}
+              placeholder={
+                isListening
+                  ? 'Listening to your voice... Speak now...'
+                  : attachedImage
+                  ? 'Ask anything about this photo...'
+                  : attachedFile
+                  ? `Ask anything about "${attachedFile.name}"...`
+                  : activeCheatCode === 'act'
+                  ? '[/act] Accurate mode — enter any query for zero-emotion verified facts...'
+                  : activeCheatCode === 'tech1.0'
+                  ? '[/tech1.0] Coding mode — ask for production code, debugging, or architecture...'
+                  : activeCheatCode === 'hnpf'
+                  ? '[/hnpf] Honest Pro mode — ask for candid truth & professional advice...'
+                  : 'Ask anything or type /act, /tech1.0, /hnpf before your prompt...'
+              }
+              className={`flex-1 min-w-[200px] bg-slate-900 border rounded-lg px-3 py-2.5 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none transition-colors ${
+                isListening
+                  ? 'border-rose-500/60 ring-1 ring-rose-500/30'
+                  : attachedImage || attachedFile
+                  ? 'border-purple-500/60 ring-1 ring-purple-500/30'
+                  : 'border-slate-700/80 focus:border-cyan-500'
+              }`}
+            />
 
-          {/* Photo File Upload Option */}
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="px-2.5 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-cyan-300 border border-slate-700 rounded-lg transition-colors shrink-0 flex items-center gap-1.5 text-xs font-medium"
-            title="Upload a photo or screenshot"
-          >
-            <ImageIcon className="w-4 h-4" />
-            <span className="hidden md:inline">Photo</span>
-          </button>
+            <div className="flex items-center gap-2 shrink-0 ml-auto">
+              {/* 1-Click AI Prompt Enhancer */}
+              <button
+                type="button"
+                onClick={handleEnhancePrompt}
+                disabled={!input.trim() || isEnhancingPrompt || isProcessing}
+                className="px-3 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-violet-300 hover:text-violet-200 border border-violet-500/40 font-medium text-xs rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                title="Upgrade your prompt with ASSF v5.0 Full-Power clarity before sending"
+              >
+                <Wand2 className={`w-3.5 h-3.5 shrink-0 ${isEnhancingPrompt ? 'animate-spin' : ''}`} />
+                <span>{isEnhancingPrompt ? 'Enhancing...' : 'Enhance'}</span>
+              </button>
 
-          {/* PDF / Code / CSV Document Upload Option */}
-          <button
-            type="button"
-            onClick={() => docInputRef.current?.click()}
-            className="px-2.5 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-emerald-300 border border-slate-700 rounded-lg transition-colors shrink-0 flex items-center gap-1.5 text-xs font-medium"
-            title="Attach PDF, CSV, Code (.py/.ts/.cpp), or Text document"
-          >
-            <Paperclip className="w-4 h-4" />
-            <span className="hidden md:inline">File/PDF</span>
-          </button>
+              {/* Send Button */}
+              <button
+                type="button"
+                onClick={() => handleSend()}
+                disabled={(!input.trim() && !attachedImage && !attachedFile) || isProcessing}
+                className="px-4 py-2.5 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-40 text-slate-950 font-semibold text-xs rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                title="Send prompt to ASSF AI"
+              >
+                <Send className="w-3.5 h-3.5 shrink-0" />
+                <span>Send</span>
+              </button>
+            </div>
+          </div>
 
-          {/* Speech-to-Text Microphone Option */}
-          <button
-            type="button"
-            onClick={toggleSpeechRecognition}
-            className={`px-2.5 py-2 rounded-lg transition-colors border shrink-0 flex items-center gap-1.5 text-xs font-medium ${
-              isListening
-                ? 'bg-rose-500/20 text-rose-300 border-rose-500 animate-pulse'
-                : 'bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-emerald-300 border-slate-700'
-            }`}
-            title={isListening ? 'Listening to voice... Click to stop' : 'Speak your question in any language'}
-          >
-            {isListening ? <Mic className="w-4 h-4 text-rose-400 animate-bounce" /> : <Mic className="w-4 h-4" />}
-            <span className="hidden lg:inline">{isListening ? 'Listening' : 'Speak'}</span>
-          </button>
+          {/* All Multimodal Sending Tools & Full Context Row (Wrapped cleanly, zero horizontal clipping) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Camera Access Option */}
+              <button
+                type="button"
+                onClick={openCamera}
+                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-purple-300 hover:text-purple-200 border border-purple-500/40 rounded-lg transition-colors flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap"
+                title="Open Camera Viewfinder to snap a photo"
+              >
+                <Camera className="w-3.5 h-3.5 shrink-0" />
+                <span>Camera Snap</span>
+              </button>
 
-          {/* Text Input Field */}
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleSend();
-            }}
-            placeholder={
-              isListening
-                ? 'Listening to your voice... Speak now...'
-                : attachedImage
-                ? 'Ask anything about this photo...'
-                : attachedFile
-                ? `Ask anything about "${attachedFile.name}"...`
-                : activeCheatCode === 'act'
-                ? '[/act] Accurate mode — enter any query for zero-emotion verified facts...'
-                : activeCheatCode === 'tech1.0'
-                ? '[/tech1.0] Coding mode — ask for production code, debugging, or architecture...'
-                : activeCheatCode === 'hnpf'
-                ? '[/hnpf] Honest Pro mode — ask for candid truth & professional advice...'
-                : 'Ask anything or type /act, /tech1.0, /hnpf before your prompt...'
-            }
-            className={`flex-1 bg-slate-900 border rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none transition-colors ${
-              isListening
-                ? 'border-rose-500/60 ring-1 ring-rose-500/30'
-                : attachedImage || attachedFile
-                ? 'border-purple-500/60 ring-1 ring-purple-500/30'
-                : 'border-slate-700/80 focus:border-cyan-500'
-            }`}
-          />
+              {/* Photo File Upload Option */}
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-cyan-300 border border-slate-700 rounded-lg transition-colors flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap"
+                title="Upload a photo or screenshot for AI analysis"
+              >
+                <ImageIcon className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
+                <span>Upload Photo</span>
+              </button>
 
-          {/* Send Button */}
-          <button
-            onClick={() => handleSend()}
-            disabled={(!input.trim() && !attachedImage && !attachedFile) || isProcessing}
-            className="px-4 py-2 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-40 text-slate-950 font-semibold text-xs rounded-lg transition-colors flex items-center gap-1.5 shrink-0"
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>Send</span>
-          </button>
+              {/* PDF / Code / CSV Document Upload Option */}
+              <button
+                type="button"
+                onClick={() => docInputRef.current?.click()}
+                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-emerald-300 border border-slate-700 rounded-lg transition-colors flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap"
+                title="Attach PDF, CSV, Code (.py/.ts/.cpp), or Text document"
+              >
+                <Paperclip className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                <span>Attach File / PDF</span>
+              </button>
+
+              {/* Speech-to-Text Microphone Option */}
+              <button
+                type="button"
+                onClick={toggleSpeechRecognition}
+                className={`px-2.5 py-1.5 rounded-lg transition-colors border flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap ${
+                  isListening
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500 animate-pulse'
+                    : 'bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-emerald-300 border-slate-700'
+                }`}
+                title={isListening ? 'Listening to voice... Click to stop' : 'Speak your question in any language'}
+              >
+                <Mic className={`w-3.5 h-3.5 shrink-0 ${isListening ? 'text-rose-400 animate-bounce' : 'text-amber-400'}`} />
+                <span>{isListening ? 'Listening...' : 'Voice Speak'}</span>
+              </button>
+            </div>
+
+            {/* Live Sending Context Summary */}
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
+                Mode: {activeCheatCode === 'default' ? 'Universal' : activeCheatCode} · {reasoningDepth.toUpperCase()}
+              </span>
+              {useLiveSearch && !isAirGapped && (
+                <span className="px-2 py-0.5 rounded bg-emerald-950/50 border border-emerald-500/30 text-emerald-300">
+                  Web Search Ready
+                </span>
+              )}
+              {getActiveConnectedApps(connectedApps).length > 0 && (
+                <span className="px-2 py-0.5 rounded bg-amber-950/50 border border-amber-500/30 text-amber-200">
+                  {getActiveConnectedApps(connectedApps).length} Connected App{getActiveConnectedApps(connectedApps).length > 1 ? 's' : ''} Active
+                </span>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 

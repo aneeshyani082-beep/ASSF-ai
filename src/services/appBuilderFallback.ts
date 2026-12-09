@@ -1,4 +1,4 @@
-import { BuiltAppPreview } from '../types/edge';
+import type { BuiltAppPreview } from '../types/edge.ts';
 
 function escapeHtml(value: string): string {
   return value
@@ -237,13 +237,18 @@ function buildOfflineUtilityAppHtml(description: string): string {
       { id: 1, text: 'Initial workspace setup complete', done: true },
       { id: 2, text: 'Review live metrics & schedule', done: false }
     ];
+    function escText(s) {
+      return String(s).replace(/[&<>"']/g, function(c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
     function renderItems() {
       const list = document.getElementById('itemList');
       list.innerHTML = '';
       items.forEach(it => {
         const row = document.createElement('div');
         row.className = 'flex items-center justify-between bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs';
-        row.innerHTML = '<label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" ' + (it.done ? 'checked' : '') + ' /> <span class="' + (it.done ? 'line-through text-slate-500' : 'text-white') + '">' + it.text + '</span></label><button class="text-rose-400 hover:text-rose-300">Remove</button>';
+        row.innerHTML = '<label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" ' + (it.done ? 'checked' : '') + ' /> <span class="' + (it.done ? 'line-through text-slate-500' : 'text-white') + '">' + escText(it.text) + '</span></label><button class="text-rose-400 hover:text-rose-300">Remove</button>';
         row.querySelector('input').onchange = () => { it.done = !it.done; renderItems(); };
         row.querySelector('button').onclick = () => { items = items.filter(x => x.id !== it.id); renderItems(); };
         list.appendChild(row);

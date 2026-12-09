@@ -177,6 +177,19 @@ export function extractUserMemoryUpdates(
     }
   }
 
+  // 4b. Personal Notes / Location / Skills / Tools extraction ("remember that ...", "note that ...", "i live in ...", "i use ...")
+  const noteMatch =
+    clean.match(/\b(?:remember that|please note|note that|keep in mind that|fyi)\s+([^.!?\n]{4,140})/i) ||
+    clean.match(/\b(?:my skills?(?:\s+are)?|i specialize in|i live in|i am from|i use)\s+([^.!?\n]{3,110})/i);
+  if (noteMatch && noteMatch[1]) {
+    const candidate = noteMatch[1].trim();
+    const existingNotes = (next.notes || '').trim();
+    if (candidate.length >= 3 && !existingNotes.toLowerCase().includes(candidate.toLowerCase())) {
+      next.notes = existingNotes ? `${existingNotes}; ${candidate}`.slice(0, 260) : candidate;
+      learnedFields.push(`Notes: ${candidate.slice(0, 42)}`);
+    }
+  }
+
   // 5. Mood detection
   const lower = clean.toLowerCase();
   if (!/\b(make|create|generate|build|draw)\s+(?:a|an|the)?\s*.*\b(video|photo|image|poster|app|website|diagram)\b/i.test(lower)) {
@@ -193,6 +206,72 @@ export function extractUserMemoryUpdates(
 
   next.updatedAt = new Date().toISOString();
   return { next, learnedFields };
+}
+
+export function buildUserProfileKnowledgeDelta(
+  memory: UserProfileMemory,
+  currentVersion = 'v5.0.0',
+  chipName = 'ASSF-Core'
+): {
+  version: string;
+  title: string;
+  trigger: string;
+  response: string;
+  category: 'General' | 'Custom';
+  deltaItems: Array<{
+    triggerPattern: string;
+    intent: string;
+    responseTemplate: string;
+    category: 'General' | 'Custom';
+    actionCode?: string;
+  }>;
+} {
+  const displayName = memory.nickname || memory.displayName || 'User';
+  const summaryParts: string[] = [`Name: ${displayName}`];
+  if (memory.email) summaryParts.push(`Gmail: ${memory.email}`);
+  if (memory.roleOrWork) summaryParts.push(`Role: ${memory.roleOrWork}`);
+  if (memory.mainGoal) summaryParts.push(`Goal: ${memory.mainGoal}`);
+  if (memory.interests) summaryParts.push(`Interests: ${memory.interests}`);
+  if (memory.recentMood && memory.recentMood !== 'neutral') summaryParts.push(`Mood: ${memory.recentMood}`);
+  if (memory.notes) summaryParts.push(`Notes: ${memory.notes}`);
+
+  const baseVer = currentVersion.replace(/^v/i, '').split('-')[0];
+  const parts = baseVer.split('.').map((n) => parseInt(n, 10));
+  const major = Number.isFinite(parts[0]) ? parts[0] : 5;
+  const minor = Number.isFinite(parts[1]) ? parts[1] : 0;
+  const patch = (Number.isFinite(parts[2]) ? parts[2] : 0) + 1;
+  const nextVersion = `v${major}.${minor}.${patch}-user`;
+
+  const responseText = `[Personalized Profile Delta · ${chipName}]\nUpdated ASSF user context for ${displayName}:\n• ${summaryParts.join('\n• ')}`;
+  const triggerTokens = [
+    displayName.toLowerCase(),
+    'my profile',
+    'user info',
+    'about me',
+    ...(memory.roleOrWork ? [memory.roleOrWork.toLowerCase().split(/\s+/)[0]] : []),
+    ...(memory.mainGoal ? [memory.mainGoal.toLowerCase().split(/\s+/)[0]] : []),
+  ]
+    .filter((t) => t && t.length > 2)
+    .slice(0, 6);
+
+  const triggerStr = Array.from(new Set(triggerTokens)).join('|') || 'user info|my profile|about me';
+
+  return {
+    version: nextVersion,
+    title: `Personalized Profile Update (${displayName})`,
+    trigger: Array.from(new Set(triggerTokens)).join(', '),
+    response: responseText,
+    category: 'General',
+    deltaItems: [
+      {
+        triggerPattern: triggerStr,
+        intent: 'USER_PERSONALIZED_PROFILE_UPDATE',
+        responseTemplate: responseText,
+        category: 'General',
+        actionCode: 'USER_PROFILE_SYNC',
+      },
+    ],
+  };
 }
 
 export function matchCreatorInquiry(prompt: string): {
@@ -273,6 +352,36 @@ export function buildAccurateCompanionResponse(
   const nameGreeting = displayName ? `, ${displayName}` : '';
   const goalContext = memory.mainGoal ? ` towards "${memory.mainGoal}"` : '';
 
+  // 0. Explicit "make update with giving information of user / update AI with my info" request
+  if (
+    /\b(make\s+(?:an\s+)?update|update\s+(?:you|ai|assf|profile|memory))\b.*\b(user|my\s+info|information|details|profile|about\s+me)\b/i.test(
+      lower
+    )
+  ) {
+    const knownParts: string[] = [];
+    if (displayName) knownParts.push(`Name: ${displayName}`);
+    if (memory.email) knownParts.push(`Gmail ID: ${memory.email}`);
+    if (memory.roleOrWork) knownParts.push(`Role / Study / Work: ${memory.roleOrWork}`);
+    if (memory.mainGoal) knownParts.push(`Main Goal: ${memory.mainGoal}`);
+    if (memory.interests) knownParts.push(`Interests: ${memory.interests}`);
+    if (memory.recentMood && memory.recentMood !== 'neutral') knownParts.push(`Current Mood: ${memory.recentMood}`);
+    if (memory.notes) knownParts.push(`Personal Notes: ${memory.notes}`);
+
+    if (knownParts.length > 0) {
+      return {
+        text: `ASSF Profile & Knowledge Update applied${nameGreeting}:\n• ${knownParts.join('\n• ')}\n\nAll future answers, OTA knowledge deltas, and code/video suggestions are now tailored to your saved info. You can also click the profile button in the top bar anytime to edit your details and push a fresh OTA update.`,
+        toolsUsed: ['User-Informed Update Core'],
+        category: 'General',
+      };
+    }
+
+    return {
+      text: `Ready to personalize and update ASSF with your information! Tell me right here in chat—or open your profile button ("About Me") in the console bar—and share:\n1. Your Name / Nickname\n2. Your Role, Study, or Work\n3. Your Main Goal & Interests\n4. Any custom skills or notes you want ASSF to remember\n\nAs soon as you share them, I'll save your profile and apply an instant personalized update.`,
+      toolsUsed: ['User-Informed Update Core'],
+      category: 'General',
+    };
+  }
+
   // 1. "Help to know the user" / "What do you know about me" / "Get to know me"
   if (
     /\b(what\s+do\s+you\s+know\s+about\s+me|who\s+am\s+i|know\s+about\s+me|help\s+(?:me\s+)?to\s+know|get\s+to\s+know\s+(?:me|the\s+user)|tell\s+me\s+what\s+you\s+remember|about\s+me)\b/i.test(
@@ -286,6 +395,7 @@ export function buildAccurateCompanionResponse(
     if (memory.mainGoal) knownParts.push(`Goal: ${memory.mainGoal}`);
     if (memory.interests) knownParts.push(`Interests: ${memory.interests}`);
     if (memory.recentMood && memory.recentMood !== 'neutral') knownParts.push(`Recent mood: ${memory.recentMood}`);
+    if (memory.notes) knownParts.push(`Personal Notes: ${memory.notes}`);
 
     if (knownParts.length > 0) {
       return {

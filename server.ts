@@ -31,6 +31,11 @@ import {
   promptReferencesConnectedApp,
   type ConnectedAppBridge,
 } from './src/utils/connectedApps.ts';
+import { buildOfflineAdaptiveApp } from './src/services/appBuilderFallback.ts';
+import {
+  extractAndVerifyInlineMath,
+  findDeepKnowledgeFallback,
+} from './src/utils/deepAccuracyKnowledge.ts';
 
 dotenv.config();
 
@@ -71,20 +76,35 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label = 'Upstream timeo
   });
 }
 
-// Server-wide Free-Tier Gemini Quota Circuit Breaker & Response Caches
+// Server-wide Free-Tier Gemini Quota Circuit Breakers (Search Grounding vs Core Model)
 let globalQuotaCooldownUntilMs = 0;
+let searchQuotaCooldownUntilMs = 0;
 
 function isQuotaExhaustedError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err || '');
   return /\b429\b|RESOURCE_EXHAUSTED|quota|rate[- ]?limit/i.test(msg);
 }
 
+function noteSearchQuotaExhaustedError(err: unknown): boolean {
+  if (!isQuotaExhaustedError(err)) return false;
+  const nextCooldown = Date.now() + 10 * 60_000;
+  if (nextCooldown > searchQuotaCooldownUntilMs) {
+    searchQuotaCooldownUntilMs = nextCooldown;
+    console.info('[ASSF Grounding Guard] Search/URL grounding quota cooling down (10m); continuing on core Gemini 4 model.');
+  }
+  return true;
+}
+
+function isSearchQuotaCooldownActive(): boolean {
+  return Date.now() < searchQuotaCooldownUntilMs;
+}
+
 function noteQuotaExhaustedError(err: unknown): boolean {
   if (!isQuotaExhaustedError(err)) return false;
-  const nextCooldown = Date.now() + 15 * 60_000;
+  const nextCooldown = Date.now() + 45_000;
   if (nextCooldown > globalQuotaCooldownUntilMs) {
     globalQuotaCooldownUntilMs = nextCooldown;
-    console.info('[ASSF Quota Guard] Gemini Free Tier cooldown active (15m); serving cached & local synthesis engines seamlessly.');
+    console.info('[ASSF Quota Guard] Core Gemini quota cooling down (45s); serving cached & local synthesis engines cleanly.');
   }
   return true;
 }
@@ -230,8 +250,12 @@ function extractUrlsFromText(text: string): string[] {
 function queryLikelyNeedsWebSearch(promptText: string): boolean {
   const lower = promptText.toLowerCase();
   if (extractUrlsFromText(promptText).length > 0) return true;
-  return /\b(latest|today|2026|2027|news|current|price|stock|weather|release|recent|now|update|who won|breaking|search)\b/.test(
-    lower
+  const cleaned = lower.replace(
+    /\b(binary|linear|ternary|exponential|interpolation|depth[- ]first|breadth[- ]first|grid|tree|graph|heuristic)\s+search\b/g,
+    'algorithm'
+  );
+  return /\b(latest|today|2025|2026|2027|news|current|price|stock|weather|release|recent|now|who won|breaking|search online|search web|web search|google search|who is|what is the latest|benchmark|population|gdp|president|ceo|score)\b/.test(
+    cleaned
   );
 }
 
@@ -451,7 +475,7 @@ function detectPhotoIntentFallback(promptText: string): boolean {
 }
 
 function resolveThinkingLevel(depth: string): ThinkingLevel {
-  if (depth === 'ultra') return 'XHIGH' as ThinkingLevel;
+  if (depth === 'ultra') return ThinkingLevel.XHIGH;
   if (depth === 'deep') return ThinkingLevel.HIGH;
   if (depth === 'balanced') return ThinkingLevel.MEDIUM;
   return ThinkingLevel.LOW;
@@ -970,9 +994,14 @@ async function generateInteractiveWebApp(
   prompt: string,
   existingHtml?: string
 ): Promise<{ appTitle: string; summary: string; htmlCode: string }> {
-  const ai = getAiClient();
-  const todayStr = new Date().toISOString().split('T')[0];
-  const systemInstruction = `You are an expert full-stack frontend, e-commerce, and interactive web application developer (${todayStr}).
+  if (isQuotaCooldownActive()) {
+    return buildOfflineAdaptiveApp(prompt);
+  }
+
+  try {
+    const ai = getAiClient();
+    const todayStr = new Date().toISOString().split('T')[0];
+    const systemInstruction = `You are an expert full-stack frontend, e-commerce, and interactive web application developer (${todayStr}).
 Build a COMPLETE, responsive, polished, self-contained single-file HTML5 web application for the user's request (product-selling store, SaaS dashboard, calculator, booking app, game, portfolio, tracker, or any custom tool).
 Requirements:
 - Use <script src="https://cdn.tailwindcss.com"></script> for styling.
@@ -985,43 +1014,47 @@ Requirements:
   "htmlCode": "<!DOCTYPE html>...complete runnable HTML document..."
 }`;
 
-  const userContent = existingHtml
-    ? `Modify and upgrade the existing HTML5 web application according to this instruction: "${prompt}".\n\nExisting HTML:\n${existingHtml.slice(0, 24000)}`
-    : prompt;
+    const userContent = existingHtml
+      ? `Modify and upgrade the existing HTML5 web application according to this instruction: "${prompt}".\n\nExisting HTML:\n${existingHtml.slice(0, 24000)}`
+      : prompt;
 
-  const response = await withTimeout(
-    ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: userContent,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-      },
-    }),
-    9000,
-    'Web app builder timeout'
-  );
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: userContent,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+        },
+      }),
+      14000,
+      'Web app builder timeout'
+    );
 
-  const rawText = (response.text || '').trim();
-  let parsed: any = null;
-  try {
-    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
-    parsed = JSON.parse(cleaned);
-  } catch {
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (jsonMatch) parsed = JSON.parse(jsonMatch[0]);
+    const rawText = (response.text || '').trim();
+    let parsed: any = null;
+    try {
+      const cleaned = rawText.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+      parsed = JSON.parse(cleaned);
+    } catch {
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      if (jsonMatch) parsed = JSON.parse(jsonMatch[0]);
+    }
+
+    if (!parsed || typeof parsed.htmlCode !== 'string' || !parsed.htmlCode.includes('<html')) {
+      throw new Error('Failed to generate valid HTML application');
+    }
+
+    return {
+      appTitle: String(parsed.appTitle || prompt.slice(0, 48)),
+      summary: String(parsed.summary || 'Interactive self-contained web application built by ASSF.'),
+      htmlCode: parsed.htmlCode,
+    };
+  } catch (err) {
+    noteQuotaExhaustedError(err);
+    return buildOfflineAdaptiveApp(prompt);
   }
-
-  if (!parsed || typeof parsed.htmlCode !== 'string' || !parsed.htmlCode.includes('<html')) {
-    throw new Error('Failed to generate valid HTML application');
-  }
-
-  return {
-    appTitle: String(parsed.appTitle || prompt.slice(0, 48)),
-    summary: String(parsed.summary || 'Interactive self-contained web application built by ASSF.'),
-    htmlCode: parsed.htmlCode,
-  };
 }
 
 async function generateReportProject(prompt: string) {
@@ -1233,7 +1266,7 @@ async function fetchOrRefreshLivePulse(force = false): Promise<LivePulseCachePay
     let items: LivePulseCachePayload['items'] = [];
     let sources: Array<{ title: string; uri: string }> = [];
 
-    if (!isQuotaCooldownActive()) {
+    if (force && !isQuotaCooldownActive()) {
       try {
         const ai = getAiClient();
         const systemInstruction = `You are ASSF Live World & Technology Radar (${nowIso}).
@@ -1257,20 +1290,30 @@ Return ONLY valid JSON with exact structure (no markdown commentary):
 }`;
 
         let response: any;
-        try {
-          response = await ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: `Fetch the latest verified advanced AI breakthroughs, frontier models, robotics/silicon, and world news updates for ${todayDate} (continuous AI evolution cycle #${pulseSeq}). Focus on concrete real-world developments happening now.`,
-            config: {
-              systemInstruction,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              tools: [{ googleSearch: {} }],
-            },
-          });
-        } catch (firstErr) {
-          if (noteQuotaExhaustedError(firstErr)) {
-            throw firstErr;
+        if (!isSearchQuotaCooldownActive()) {
+          try {
+            response = await ai.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: `Fetch the latest verified advanced AI breakthroughs, frontier models, robotics/silicon, and world news updates for ${todayDate} (continuous AI evolution cycle #${pulseSeq}). Focus on concrete real-world developments happening now.`,
+              config: {
+                systemInstruction,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                tools: [{ googleSearch: {} }],
+              },
+            });
+          } catch (firstErr) {
+            noteSearchQuotaExhaustedError(firstErr);
+            response = await ai.models.generateContent({
+              model: 'gemini-4-hydrogen',
+              contents: `Provide 6 important current technology, silicon, science, and world developments as of ${todayDate}.`,
+              config: {
+                systemInstruction,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                responseMimeType: 'application/json',
+              },
+            });
           }
+        } else {
           response = await ai.models.generateContent({
             model: 'gemini-4-hydrogen',
             contents: `Provide 6 important current technology, silicon, science, and world developments as of ${todayDate}.`,
@@ -1367,7 +1410,7 @@ Return ONLY valid JSON with exact structure (no markdown commentary):
       ];
     }
 
-    const versionTag = `v1.${otaRepository.length + 1}.0-pulse-${pulseSeq}`;
+    const versionTag = `v5.0.${otaRepository.length + 1}-pulse-${pulseSeq}`;
     pulseSeq += 1;
 
     const knowledgeItems = items.map((it) => ({
@@ -1452,7 +1495,7 @@ const MICRO_EVOLVE_POOL = [
 app.get('/api/assf/version-tick', (_req: Request, res: Response) => {
   secondTickSeq += 1;
   const nowSec = Math.floor(Date.now() / 1000);
-  const version = `v4.2.${secondTickSeq}`;
+  const version = `v5.0.${secondTickSeq}`;
   const sample = MICRO_EVOLVE_POOL[secondTickSeq % MICRO_EVOLVE_POOL.length];
   res.json({
     status: 'success',
@@ -1466,6 +1509,78 @@ app.get('/api/assf/version-tick', (_req: Request, res: Response) => {
       weightDelta: Number((Math.sin(nowSec) * 0.15 + 1.0).toFixed(4)),
     },
   });
+});
+
+app.get('/api/assf/publish-info', (_req: Request, res: Response) => {
+  res.json({
+    status: 'success',
+    releaseVersion: 'v5.0.0',
+    engineModel: 'models/gemini-4-hydrogen',
+    publishedUrl: 'https://ais-pre-i3pxfqotwfdntfpoisqj4q-988108026207.asia-east1.run.app',
+    devUrl: 'https://ais-dev-i3pxfqotwfdntfpoisqj4q-988108026207.asia-east1.run.app',
+    otaPatchesCount: otaRepository.length,
+    pwaReady: true,
+    capabilities: [
+      'Gemini 4 Hydrogen XHIGH',
+      'Connected Apps Bridge',
+      'Pro Video Editor',
+      'Store & App Builder',
+      'Offline Silicon Edge',
+    ],
+  });
+});
+
+app.post('/api/assf/enhance-prompt', async (req: Request, res: Response) => {
+  const { prompt, connectedApps = [], userMemory, language = 'auto' } = req.body || {};
+  const rawPrompt = typeof prompt === 'string' ? prompt.trim() : '';
+  if (!rawPrompt) {
+    return res.status(400).json({ error: 'Prompt text is required' });
+  }
+
+  const activeApps = getActiveConnectedApps(connectedApps);
+  const deterministicEnhance = () => {
+    const appNote =
+      activeApps.length > 0
+        ? ` Integrate full context and workflows from connected apps (${activeApps.map((a) => a.name).join(', ')}).`
+        : '';
+    return `${rawPrompt} — Provide verified, accurate step-by-step details, concrete examples/formulas/code where applicable, edge-case checks, and clear actionable next steps.${appNote}`;
+  };
+
+  if (isQuotaCooldownActive()) {
+    return res.json({ status: 'success', enhancedPrompt: deterministicEnhance(), mode: 'offline' });
+  }
+
+  try {
+    const ai = getAiClient();
+    const memoryLine = formatUserMemoryForPrompt(userMemory);
+    const appContext = activeApps.length > 0 ? `\nConnected Apps Context:\n${formatConnectedAppsForPrompt(activeApps)}` : '';
+    const langInstruction =
+      language && language !== 'auto'
+        ? `Keep the enhanced prompt clear and natural for answering in ${language}.`
+        : 'Keep the same language as the user draft.';
+
+    const resp = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Rewrite and upgrade the user's draft prompt into a crisp, complete, high-precision Full-Power prompt for ASSF v5.0. Preserve the user's exact goal without inventing fake user facts, clarify missing constraints/format/accuracy checks, and weave in relevant Connected App context if helpful. Return ONLY the improved prompt text with no quotes or preamble.\n\nUser Profile Memory: ${memoryLine}${appContext}\n${langInstruction}\n\nDraft Prompt: "${rawPrompt}"`,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      }),
+      4500,
+      'Prompt enhance timeout'
+    );
+
+    const enhanced = (resp.text || '').trim().replace(/^["']|["']$/g, '');
+    return res.json({
+      status: 'success',
+      enhancedPrompt: enhanced || deterministicEnhance(),
+      mode: 'gemini-4',
+    });
+  } catch (err) {
+    noteQuotaExhaustedError(err);
+    return res.json({ status: 'success', enhancedPrompt: deterministicEnhance(), mode: 'fallback' });
+  }
 });
 
 // Check for available OTA updates
@@ -1541,30 +1656,47 @@ app.post('/api/ota/publish-patch', (req: Request, res: Response) => {
 
 // AI Edge Knowledge Compiler: Uses Gemini to synthesize optimized edge knowledge and OTA deltas
 app.post('/api/edge/compile-update', async (req: Request, res: Response) => {
-  const { prompt, topic, domain, currentVersion, existingVersion, targetChip } = req.body;
-  const requirement = (prompt || topic || '').trim();
-  const baseVersion = currentVersion || existingVersion || 'v1.0.0';
+  const { prompt, topic, domain, currentVersion, existingVersion, targetChip, userMemory } = req.body || {};
+  const hasUserMem =
+    userMemory &&
+    typeof userMemory === 'object' &&
+    Boolean(
+      userMemory.nickname ||
+        userMemory.displayName ||
+        userMemory.roleOrWork ||
+        userMemory.mainGoal ||
+        userMemory.interests ||
+        userMemory.notes
+    );
+  const formattedUserCtx = hasUserMem ? formatUserMemoryForPrompt(userMemory) : '';
+  const requirement =
+    (prompt || topic || '').trim() ||
+    (hasUserMem ? `Personalized ASSF profile & assistant update for ${userMemory.nickname || userMemory.displayName || 'User'}` : '');
+  const baseVersion = currentVersion || existingVersion || 'v5.0.0';
 
   if (!requirement) {
-    return res.status(400).json({ error: 'Prompt or topic is required' });
+    return res.status(400).json({ error: 'Prompt, topic, or user profile information is required' });
   }
 
   const fallbackCompile = () => {
-    const version = `v1.${otaRepository.length + 1}.0-patch`;
+    const version = `v5.${otaRepository.length + 1}.0-patch`;
     const keywords = requirement.toLowerCase().split(/\s+/).filter((w: string) => w.length > 3).slice(0, 4);
     const triggerStr = keywords.join('|') || requirement.toLowerCase();
+    const responseText = hasUserMem
+      ? `Personalized edge rule synchronized (${formattedUserCtx}) on ${targetChip || 'ESP32-S3'}: ${requirement.slice(0, 120)}.`
+      : `Edge rule synchronized for ${requirement.slice(0, 80)} on ${targetChip || 'ESP32-S3'}.`;
     const knowledgeItem = {
       id: `compiled-${Date.now()}`,
       trigger: keywords.join(' or ') || requirement,
-      category: 'AI Synthesized Rule',
-      response: `Edge rule synchronized for ${requirement.slice(0, 80)} on ${targetChip || 'ESP32-S3'}.`,
+      category: hasUserMem ? 'Personalized User Rule' : 'AI Synthesized Rule',
+      response: responseText,
       urgency: 'high' as const,
     };
     const payloadStr = JSON.stringify(knowledgeItem);
     const compiledPatch: OtaPatch = {
       version,
       releaseDate: new Date().toISOString().split('T')[0],
-      domain: domain || 'advanced-tech',
+      domain: domain || (hasUserMem ? 'personalized-user' : 'advanced-tech'),
       description: `Edge delta for ${requirement.slice(0, 42)}`,
       sizeBytes: payloadStr.length + 2048,
       sha256: crypto.createHash('sha256').update(payloadStr).digest('hex'),
@@ -1583,9 +1715,9 @@ app.post('/api/edge/compile-update', async (req: Request, res: Response) => {
         knowledgeDelta: [
           {
             triggerPattern: triggerStr,
-            intent: 'AI_COMPILED_TECH_RULE',
+            intent: hasUserMem ? 'USER_INFORMED_OTA_RULE' : 'AI_COMPILED_TECH_RULE',
             responseTemplate: knowledgeItem.response,
-            category: 'Engineering',
+            category: hasUserMem ? 'General' : 'Engineering',
           },
         ],
       },
@@ -1598,20 +1730,23 @@ app.post('/api/edge/compile-update', async (req: Request, res: Response) => {
   }
 
   try {
+    const userSection = hasUserMem
+      ? `\nTailor the knowledge delta cleanly to this User Profile Context:\n${formattedUserCtx}\n`
+      : '';
     const systemInstruction = `You are an advanced 2026 embedded edge AI firmware compiler and microcontroller systems engineer.
-Convert the user's new technology requirement or equipment protocol into a compact, structured edge knowledge delta suitable for offline execution on modern microcontrollers (${targetChip || 'ESP32-S3, ESP32-P4, STM32N6, RP2350, nRF5340'}).
+Convert the user's new technology requirement, personal profile context, or equipment protocol into a compact, structured edge knowledge delta suitable for offline execution on modern microcontrollers (${targetChip || 'ESP32-S3, ESP32-P4, STM32N6, RP2350, nRF5340'}).${userSection}
 Format the output as clean JSON with these fields:
-- newVersion: (string, e.g. "v1.4.0-patch", newer than ${baseVersion})
+- newVersion: (string, e.g. "v5.4.0-patch", newer than ${baseVersion})
 - summary: (concise description under 15 words)
 - triggerKeywords: (array of 3-6 lowercase trigger phrases or sensor tokens that the offline tokenizer will match)
-- responseText: (authoritative, direct, up-to-date edge response without repeating the question or outputting unrequested code)
+- responseText: (authoritative, direct, personalized up-to-date edge response without repeating the question or outputting unrequested code)
 - hardwareAction: (optional hardware GPIO action, e.g. "GPIO16_HIGH", "SERVO_30_DEG", "RELAY_SHUTOFF", or null)
 - quantizedWeightDelta: (object with 2-3 synthetic float weights between -2.0 and 2.0 simulating neural weight updates)`;
 
     const ai = getAiClient();
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
-      contents: `Synthesize an up-to-date edge knowledge update for domain "${domain || 'advanced-tech'}" on ${targetChip || 'edge MCU'}. Requirement: ${requirement}`,
+      contents: `Synthesize an up-to-date edge knowledge update for domain "${domain || (hasUserMem ? 'personalized-user' : 'advanced-tech')}" on ${targetChip || 'edge MCU'}. Requirement: ${requirement}${hasUserMem ? `\nUser Information: ${formattedUserCtx}` : ''}`,
       config: {
         systemInstruction,
         responseMimeType: 'application/json',
@@ -1620,14 +1755,14 @@ Format the output as clean JSON with these fields:
     });
 
     const parsed = JSON.parse(response.text || '{}');
-    const version = parsed.newVersion || `v1.${otaRepository.length + 1}.0-patch`;
+    const version = parsed.newVersion || `v5.${otaRepository.length + 1}.0-patch`;
     const payloadStr = JSON.stringify(parsed);
     const triggerStr = (parsed.triggerKeywords || []).join('|') || requirement.toLowerCase();
 
     const knowledgeItem = {
       id: `compiled-${Date.now()}`,
       trigger: (parsed.triggerKeywords || []).join(' or ') || requirement,
-      category: 'AI Synthesized Rule',
+      category: hasUserMem ? 'Personalized User Rule' : 'AI Synthesized Rule',
       response: parsed.responseText || 'Edge protocol updated successfully.',
       urgency: 'high' as const,
     };
@@ -1635,7 +1770,7 @@ Format the output as clean JSON with these fields:
     const compiledPatch: OtaPatch = {
       version,
       releaseDate: new Date().toISOString().split('T')[0],
-      domain: domain || 'advanced-tech',
+      domain: domain || (hasUserMem ? 'personalized-user' : 'advanced-tech'),
       description: parsed.summary || 'AI-compiled edge delta update',
       sizeBytes: payloadStr.length + 2048,
       sha256: crypto.createHash('sha256').update(payloadStr).digest('hex'),
@@ -1816,6 +1951,11 @@ async function executeAssfAgenticSolve(
     toolsUsed.push('Full-Power Intelligence');
   }
 
+  const verifiedMathFacts = !image && !attachment ? extractAndVerifyInlineMath(queryPrompt) : [];
+  if (verifiedMathFacts.length > 0) {
+    toolsUsed.push('ALU Math Pre-Check');
+  }
+
   // Ultra-Fast Deterministic Path (<2ms) for creator info, unit conversions, and pure math when no files/images attached
   if (!image && !attachment) {
     const instant = tryServerInstantFastPath(queryPrompt, userMemory, resolvedMode);
@@ -1939,7 +2079,13 @@ UNIVERSAL KNOWLEDGE, EMOTIONAL INTELLIGENCE & USER UNDERSTANDING RULES:
    - If the user needs MOTIVATION or feels stuck/ready to give up: give steady, heartfelt encouragement tied directly to their real goal/path and one tiny 10-minute step forward.
    - Help to know the user: if the user's profile details are sparse or they want to connect, ask 1 natural, caring question that helps understand their life, goals, or interests better.
    - (Note: if an ACTIVE CHEAT CODE PROTOCOL is set above, strictly follow that protocol's tone and structure instead.)
-3. Deep Precision & Direct Answers: Put the clear, insightful answer right at the start. Never repeat or echo the user's question. Only emit code blocks when code/scripts are asked for or /tech1.0 is active.
+3. Frontier Reasoning & Verification Protocol (Zero Hallucination Standard):
+   - Silently decompose multi-step logic, code, architecture, and quantitative problems before outputting.
+   - Verify edge cases explicitly: off-by-one bounds, integer overflow, null/empty inputs, time/space O(...) complexity, concurrency hazards, units, and boundary conditions.
+   - If [VERIFIED ALU CALCULATIONS] appear in the user message, treat those deterministic IEEE-754 numbers as ground truth and match them verbatim.
+   - Never fabricate citations, library APIs, benchmark stats, URLs, or unverified files; distinguish proven facts from estimates explicitly.
+   - Lead immediately with the clear, verified, structured answer at the start. Never repeat the user's question or add hollow filler.
+   - Only emit fenced code blocks when code/scripts are asked for or /tech1.0 is active.
 4. Autonomous Multi-Tool Creation: Use evaluate_math_formula for calculations, create_realistic_photo for realistic 4K/HD photography, create_motion_video for cinematic videos/reels/trailers, create_interactive_web_app for live websites/stores/apps/dashboards, create_executive_report for reports, create_commercial_poster for posters/ads, and create_svg_diagram_or_chart for diagrams/charts.
 5. Connected AI Gadgets (${activeMember?.gadgetScope || 'all'} scope):
 ${gadgetListText}
@@ -2002,9 +2148,9 @@ At the very end of your final reply, append this strict JSON block (the app stri
 
   const historyContext =
     Array.isArray(conversationHistory) && conversationHistory.length > 0
-      ? `Recent context:\n${conversationHistory
-          .slice(-4)
-          .map((m: any) => `${m.sender === 'user' ? 'User' : 'ASSF'}: ${String(m.text || '').slice(0, 220)}`)
+      ? `Recent conversation context (use this to maintain accurate multi-turn continuity):\n${conversationHistory
+          .slice(-10)
+          .map((m: any) => `${m.sender === 'user' ? 'User' : 'ASSF'}: ${String(m.text || '').slice(0, 900)}`)
           .join('\n')}\n\n`
       : '';
 
@@ -2016,8 +2162,15 @@ At the very end of your final reply, append this strict JSON block (the app stri
       ? `\nConnected App URLs for reference: ${syncedUrlsForPrompt.join(' , ')}`
       : '';
 
+  const verifiedMathNote =
+    verifiedMathFacts.length > 0
+      ? `\n\n[VERIFIED ALU CALCULATIONS — USE EXACT VALUES]:\n${verifiedMathFacts
+          .map((m) => `- ${m.expression} = ${m.result}`)
+          .join('\n')}`
+      : '';
+
   userParts.push({
-    text: `${historyContext}Current Request: "${queryPrompt}"${fileContextText}${urlContextNote}\nTarget Silicon: ${chipName} (${currentVersion}).`,
+    text: `${historyContext}Current Request: "${queryPrompt}"${fileContextText}${urlContextNote}${verifiedMathNote}\nTarget Silicon: ${chipName} (${currentVersion}).`,
   });
 
   // Launch fast parallel artifact builders if prompt explicitly requests Video / App / Photo / Report / Poster / Diagram
@@ -2051,13 +2204,14 @@ At the very end of your final reply, append this strict JSON block (the app stri
     .filter((a) => a.accessStatus === 'synced' && a.url.startsWith('http'))
     .map((a) => a.url);
   const promptTouchesApps = promptReferencesConnectedApp(queryPrompt, activeApps);
+  const searchAllowed = !isSearchQuotaCooldownActive();
   const needsSearch =
+    searchAllowed &&
     Boolean(useLiveSearch || fullPowerActive) &&
-    (effectiveReasoningDepth === 'deep' ||
-      effectiveReasoningDepth === 'ultra' ||
-      promptTouchesApps ||
-      queryLikelyNeedsWebSearch(queryPrompt));
-  const useUrlTool = detectedUrls.length > 0 || (syncedAppUrls.length > 0 && (promptTouchesApps || fullPowerActive));
+    (promptTouchesApps || queryLikelyNeedsWebSearch(queryPrompt));
+  const useUrlTool =
+    searchAllowed &&
+    (detectedUrls.length > 0 || (syncedAppUrls.length > 0 && (promptTouchesApps || fullPowerActive)));
   const useHybridAgentTools = effectiveReasoningDepth === 'ultra' || effectiveReasoningDepth === 'deep';
 
   if (needsSearch) toolsUsed.push('Google Search');
@@ -2105,19 +2259,21 @@ At the very end of your final reply, append this strict JSON block (the app stri
     (preDetectedVideo || preDetectedApp || preDetectedPhoto || preDetectedReport || preDetectedPoster || preDetectedDiagram);
 
   let retryCount = 0;
-  const maxRetries = effectiveReasoningDepth === 'fast' ? 0 : 1;
+  const maxRetries = 2;
   const streamTimeoutMs =
     effectiveReasoningDepth === 'fast'
-      ? 4200
+      ? 7000
       : effectiveReasoningDepth === 'balanced'
-      ? 8000
-      : 16000;
+      ? 13000
+      : effectiveReasoningDepth === 'deep'
+      ? 24000
+      : 32000;
 
   const skipSolveGemini = isDirectArtifactFast || isQuotaCooldownActive();
   while (!skipSolveGemini && retryCount <= maxRetries) {
     try {
-      if (onStreamDelta && !useHybridAgentTools) {
-        // Ultra-fast token streaming path (SSE) with hard timeout guard
+      if (onStreamDelta) {
+        // Real-time token streaming path (SSE) across fast/balanced/deep/ultra with Search & URL grounding
         await withTimeout(
           (async () => {
             const stream = await ai.models.generateContentStream({
@@ -2246,21 +2402,42 @@ At the very end of your final reply, append this strict JSON block (the app stri
           }
 
           fullText = resp.text || '';
-          if (fullText && onStreamDelta) {
-            const cleanEarly = fullText.replace(/<<<ASSF_EDGE_DIFF>>>[\s\S]*?<<<END_ASSF_EDGE_DIFF>>>/, '').trim();
-            onStreamDelta(cleanEarly);
-          }
           break;
         }
 
         if (fullText) break;
       }
     } catch (callErr: any) {
+      const hadGroundingTools = activeTools.some((t) => t.googleSearch || t.urlContext);
+      if (hadGroundingTools) {
+        noteSearchQuotaExhaustedError(callErr);
+        // Strip grounding tools but preserve HIGH reasoning depth on core Gemini 4
+        retryCount++;
+        if (thinkingLevel === ThinkingLevel.XHIGH) {
+          thinkingLevel = ThinkingLevel.HIGH;
+        }
+        activeTools = activeTools.filter((t) => !t.googleSearch && !t.urlContext);
+        if (retryCount <= maxRetries) {
+          await new Promise((r) => setTimeout(r, 120));
+          continue;
+        }
+      }
+      if (thinkingLevel === ThinkingLevel.XHIGH && retryCount < maxRetries) {
+        // Step down gracefully from XHIGH to HIGH without tripping the global cooldown
+        retryCount++;
+        thinkingLevel = ThinkingLevel.HIGH;
+        activeTools = [];
+        await new Promise((r) => setTimeout(r, 120));
+        continue;
+      }
       if (noteQuotaExhaustedError(callErr)) {
         break;
       }
       retryCount++;
       if (retryCount === 1) {
+        thinkingLevel = ThinkingLevel.MEDIUM;
+        activeTools = [];
+      } else if (retryCount === 2) {
         thinkingLevel = ThinkingLevel.LOW;
         activeTools = [];
       }
@@ -2269,6 +2446,64 @@ At the very end of your final reply, append this strict JSON block (the app stri
         break;
       }
       await new Promise((r) => setTimeout(r, 180));
+    }
+  }
+
+  // Dual-Pass Self-Critique Verification Loop in Frontier Max ('ultra') mode
+  if (
+    effectiveReasoningDepth === 'ultra' &&
+    !isDirectArtifactFast &&
+    !preDetectedVideo &&
+    !preDetectedApp &&
+    !preDetectedPhoto &&
+    !preDetectedReport &&
+    !preDetectedPoster &&
+    !preDetectedDiagram &&
+    !isQuotaCooldownActive()
+  ) {
+    const draftBody = fullText.replace(/<<<ASSF_EDGE_DIFF>>>[\s\S]*$/, '').trim();
+    if (draftBody.length > 180) {
+      try {
+        onStatus?.('verifying', Array.from(new Set([...toolsUsed, 'Dual-Pass Critic Audit'])));
+        const mathGuard =
+          verifiedMathFacts.length > 0
+            ? `\nExact ALU Math Ground Truth:\n${verifiedMathFacts.map((m) => `${m.expression} = ${m.result}`).join('\n')}`
+            : '';
+        const criticResp = await withTimeout(
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: `User Request: ${queryPrompt.slice(0, 1200)}${mathGuard}\n\nPass-1 Answer Draft:\n${draftBody.slice(0, 5500)}`,
+            config: {
+              systemInstruction: `You are a strict Frontier Verification Critic. Audit the Pass-1 Answer Draft for:
+1) arithmetic/unit calculation mismatches,
+2) subtle code bugs (off-by-one, integer overflow, null/empty edge cases, wrong complexity),
+3) factual inaccuracies or missed requirements from the User Request.
+If Pass-1 is completely accurate, bug-free, and covers all essential edge cases, respond with the exact single token: VERIFIED_OK
+Otherwise, respond ONLY with a concise markdown section starting with:
+### Verified Audit & Edge-Case Addendum
+listing only the concrete fixes or missed invariants (max 120 words, zero praise or fluff).`,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+            },
+          }),
+          7500,
+          'Critic verification timeout'
+        );
+        const auditText = (criticResp.text || '').trim();
+        toolsUsed.push('Dual-Pass Critic Verified');
+        onStatus?.('tools', Array.from(new Set(toolsUsed)));
+        if (auditText && !/^VERIFIED_OK\b/i.test(auditText)) {
+          const addendum = `\n\n${auditText}`;
+          onStreamDelta?.(addendum);
+          const diffIdx = fullText.indexOf('<<<ASSF_EDGE_DIFF>>>');
+          if (diffIdx !== -1) {
+            fullText = `${fullText.slice(0, diffIdx).trimEnd()}${addendum}\n\n${fullText.slice(diffIdx)}`;
+          } else {
+            fullText = `${fullText.trimEnd()}${addendum}`;
+          }
+        }
+      } catch {
+        // Non-fatal: Pass-1 answer stands cleanly without consuming extra quota cooldown
+      }
     }
   }
 
@@ -2303,28 +2538,56 @@ At the very end of your final reply, append this strict JSON block (the app stri
     } else if (builtVisualSvg) {
       fullText = `Generated vector diagram "${builtVisualSvg.title}". Save .PNG to Gallery or download .SVG below.`;
     } else {
+      const asksForCode =
+        resolvedMode === 'tech1.0' ||
+        /\b(code|program|script|write|implement|example|snippet|syntax|function|class|typescript|python|java|c\+\+)\b/i.test(
+          queryPrompt
+        );
       const appFallback = buildConnectedAppFallbackResponse(queryPrompt, activeApps);
       const companionFallback = !appFallback
         ? buildAccurateCompanionResponse(queryPrompt, userMemory, resolvedMode)
         : null;
-      const otaBackup = !appFallback && !companionFallback ? findOtaBackupAnswer(queryPrompt) : null;
+      const deepKnowledgeFallback =
+        !appFallback && !companionFallback
+          ? findDeepKnowledgeFallback(queryPrompt, asksForCode)
+          : null;
+      const otaBackup =
+        !appFallback && !companionFallback && !deepKnowledgeFallback
+          ? findOtaBackupAnswer(queryPrompt)
+          : null;
+
+      const mathSummary =
+        verifiedMathFacts.length > 0
+          ? `Exact Verified Calculations:\n${verifiedMathFacts
+              .map((m) => `• ${m.expression} = ${m.result}`)
+              .join('\n')}`
+          : '';
+
       if (appFallback) {
-        fullText = appFallback.text;
+        fullText = mathSummary ? `${mathSummary}\n\n${appFallback.text}` : appFallback.text;
         toolsUsed.push(...appFallback.toolsUsed);
       } else if (companionFallback) {
-        fullText = companionFallback.text;
+        fullText = mathSummary ? `${mathSummary}\n\n${companionFallback.text}` : companionFallback.text;
         toolsUsed.push(...companionFallback.toolsUsed);
+      } else if (deepKnowledgeFallback) {
+        fullText = mathSummary
+          ? `${deepKnowledgeFallback.text}\n\n${mathSummary}`
+          : deepKnowledgeFallback.text;
+        toolsUsed.push(...deepKnowledgeFallback.toolsUsed);
       } else if (otaBackup) {
-        fullText = otaBackup;
+        fullText = mathSummary ? `${mathSummary}\n\n${otaBackup}` : otaBackup;
         toolsUsed.push('OTA Repository Failover');
+      } else if (mathSummary) {
+        fullText = mathSummary;
+        toolsUsed.push('Precision Math ALU');
       } else if (activeApps.length > 0 && activeApps.some((a) => a.userNotesOrContext?.trim())) {
         const primaryApp = activeApps.find((a) => a.userNotesOrContext?.trim())!;
-        fullText = `Using Full-Power Context from connected app "${primaryApp.name}" (${primaryApp.url}):\n\n${primaryApp.userNotesOrContext.trim().slice(0, 1200)}\n\n(Note: Cloud Gemini quota is currently cooling down; once refreshed, ASSF combines these saved app specs with deep Gemini 4 reasoning & live search.)`;
+        fullText = `Using Full-Power Context from connected app "${primaryApp.name}" (${primaryApp.url}):\n\n${primaryApp.userNotesOrContext.trim().slice(0, 1200)}`;
         toolsUsed.push('Connected App Bridge');
       } else {
         const displayName = userMemory?.nickname || userMemory?.displayName;
         const nameHint = displayName ? `, ${displayName}` : '';
-        fullText = `I'm here with you${nameHint}. Cloud gateway quota is currently cooling down, so I handled this on ASSF's local intelligence core—tell me your math/STEM problem, ask for a 4K AI photo or cinematic video, or share how you're feeling or what you're working on today.`;
+        fullText = `I'm here with you${nameHint}. I processed this on ASSF's local reasoning core—share a specific math expression, algorithm, engineering design, photo/video idea, or question and I will solve it step by step.`;
         toolsUsed.push('Local Continuity Core');
       }
     }
@@ -2631,14 +2894,16 @@ Return ONLY valid JSON with exact keys:
     };
 
     let response;
+    const effectiveSearch = useSearch && !isSearchQuotaCooldownActive();
     try {
-      response = await runCall(useSearch);
+      response = await runCall(effectiveSearch);
     } catch (err) {
-      noteQuotaExhaustedError(err);
-      if (useSearch && !isQuotaExhaustedError(err)) {
+      if (effectiveSearch) {
+        noteSearchQuotaExhaustedError(err);
         useSearch = false;
         response = await runCall(false);
       } else {
+        noteQuotaExhaustedError(err);
         throw err;
       }
     }
@@ -2710,6 +2975,9 @@ Return ONLY valid JSON with exact keys:
         },
         sources: [],
       });
+    }
+    if (mode === 'website') {
+      return res.json({ status: 'success', mode, data: buildOfflineAdaptiveApp(prompt.trim()), sources: [] });
     }
     console.warn('ASSF Studio fallback:', err instanceof Error ? err.message : String(err));
     res.status(500).json({

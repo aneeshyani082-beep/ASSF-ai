@@ -14,7 +14,13 @@ import {
   Cpu,
   Layers,
   Radio,
+  UserCheck,
 } from 'lucide-react';
+import {
+  buildUserProfileKnowledgeDelta,
+  formatUserMemoryForPrompt,
+  type UserProfileMemory,
+} from '../utils/userMemory';
 
 interface AutoOtaPipelineProps {
   engine: EdgeInferenceEngine;
@@ -27,6 +33,7 @@ interface AutoOtaPipelineProps {
   setOtaState: (state: OtaState) => void;
   autoSyncEnabled: boolean;
   setAutoSyncEnabled: (enabled: boolean) => void;
+  userMemory?: UserProfileMemory;
 }
 
 export const AutoOtaPipeline: React.FC<AutoOtaPipelineProps> = ({
@@ -40,8 +47,10 @@ export const AutoOtaPipeline: React.FC<AutoOtaPipelineProps> = ({
   setOtaState,
   autoSyncEnabled,
   setAutoSyncEnabled,
+  userMemory,
 }) => {
   const [newTopic, setNewTopic] = useState('');
+  const [includeUserInfo, setIncludeUserInfo] = useState(true);
   const [isCompiling, setIsCompiling] = useState(false);
   const [progressPercent, setProgressPercent] = useState(0);
   const [otaLogs, setOtaLogs] = useState<string[]>([
@@ -128,21 +137,29 @@ export const AutoOtaPipeline: React.FC<AutoOtaPipelineProps> = ({
     }, 2500);
   };
 
-  // Compile new rule/knowledge using server-side Gemini
-  const handleSynthesizeUpdate = async () => {
-    if (!newTopic.trim() || isCompiling) return;
+  // Compile new rule/knowledge using server-side Gemini (informed by user profile when enabled)
+  const handleSynthesizeUpdate = async (personalizedOnly = false) => {
+    const trimmedTopic = newTopic.trim();
+    if ((!trimmedTopic && !personalizedOnly) || isCompiling) return;
     setIsCompiling(true);
     sound.playFlashTick();
-    addLog(`[SERVER-GEMINI] Synthesizing INT8 quantized delta weights for: "${newTopic}"...`);
+    const userSummary = userMemory ? formatUserMemoryForPrompt(userMemory) : '';
+    addLog(
+      personalizedOnly
+        ? `[USER-OTA] Compiling personalized delta with user info: ${userSummary}`
+        : `[SERVER-GEMINI] Synthesizing INT8 quantized delta weights for: "${trimmedTopic}"...`
+    );
 
     try {
       const response = await fetch('/api/edge/compile-update', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          topic: newTopic,
+          topic: trimmedTopic || undefined,
+          domain: personalizedOnly ? 'personalized-user' : 'advanced-tech',
           existingVersion: currentVersion,
           targetChip: chip.name,
+          userMemory: includeUserInfo || personalizedOnly ? userMemory : undefined,
         }),
       });
 
@@ -154,7 +171,6 @@ export const AutoOtaPipeline: React.FC<AutoOtaPipelineProps> = ({
       setLastPatchDetails(data.patch);
       addLog(`[REGISTRY] Patch ${data.patch.version} registered on Cloud OTA Server.`);
 
-      // Now run autonomous on-chip OTA update to download and install this patch!
       await runOtaUpdateProcess(
         data.patch.version,
         data.patch.deltaSizeBytes,
@@ -162,10 +178,20 @@ export const AutoOtaPipeline: React.FC<AutoOtaPipelineProps> = ({
         data.patch.knowledgeDelta
       );
 
-      setNewTopic('');
+      if (!personalizedOnly) setNewTopic('');
     } catch (err: any) {
-      console.error(err);
-      addLog(`[ERROR] OTA Compilation failed: ${err.message}`);
+      if (personalizedOnly && userMemory) {
+        const localDelta = buildUserProfileKnowledgeDelta(userMemory, currentVersion, chip.name);
+        await runOtaUpdateProcess(
+          localDelta.version,
+          2480,
+          localDelta.title,
+          localDelta.deltaItems
+        );
+      } else {
+        console.error(err);
+        addLog(`[ERROR] OTA Compilation failed: ${err.message}`);
+      }
     } finally {
       setIsCompiling(false);
     }
@@ -385,23 +411,66 @@ export const AutoOtaPipeline: React.FC<AutoOtaPipelineProps> = ({
               ))}
             </div>
 
-            <button
-              onClick={handleSynthesizeUpdate}
-              disabled={!newTopic.trim() || isCompiling || otaState !== 'IDLE'}
-              className="w-full py-2.5 px-4 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-40 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 shadow-sm"
-            >
-              {isCompiling ? (
-                <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Synthesizing INT8 Delta with Gemini...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  <span>Compile & Push Auto-Update</span>
-                </>
-              )}
-            </button>
+            <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-cyan-300 flex items-center gap-1.5">
+                  <UserCheck className="w-3.5 h-3.5" />
+                  User Info Context for Update
+                </span>
+                <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeUserInfo}
+                    onChange={(e) => setIncludeUserInfo(e.target.checked)}
+                    className="accent-cyan-400"
+                  />
+                  Include Profile
+                </label>
+              </div>
+              <p className="text-[11px] text-slate-400 truncate">
+                {userMemory &&
+                (userMemory.nickname ||
+                  userMemory.displayName ||
+                  userMemory.roleOrWork ||
+                  userMemory.mainGoal ||
+                  userMemory.interests ||
+                  userMemory.notes)
+                  ? formatUserMemoryForPrompt(userMemory)
+                  : 'No custom user info set yet — add your profile in AI Console "About Me".'}
+              </p>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={() => handleSynthesizeUpdate(false)}
+                disabled={!newTopic.trim() || isCompiling || otaState !== 'IDLE'}
+                className="flex-1 py-2.5 px-4 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-40 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 shadow-sm"
+              >
+                {isCompiling ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>Compiling Delta...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4" />
+                    <span>Compile &amp; Push Auto-Update</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSynthesizeUpdate(true)}
+                disabled={isCompiling || otaState !== 'IDLE'}
+                className="py-2.5 px-3 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-cyan-300 border border-cyan-500/40 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5 shrink-0"
+                title="Compile and flash a personalized firmware delta directly from your saved User Profile"
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>Update with User Info</span>
+              </button>
+            </div>
           </div>
 
           {/* Quick Info Box */}

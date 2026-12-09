@@ -9,6 +9,10 @@ import {
   buildAccurateCompanionResponse,
   type UserProfileMemory,
 } from '../utils/userMemory';
+import {
+  extractAndVerifyInlineMath,
+  findDeepKnowledgeFallback,
+} from '../utils/deepAccuracyKnowledge';
 
 // Factory knowledge bank (v1.0.0) pre-flashed into chip ROM for ASSF
 const FACTORY_KNOWLEDGE: KnowledgeItem[] = [
@@ -1452,7 +1456,7 @@ export class EdgeInferenceEngine {
   private compiledBank: CompiledKnowledgeEntry[] = [];
   private exactQueryCache = new Map<string, { response: string; category: string }>();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
-  private currentVersion: string = 'v1.0.0';
+  private currentVersion: string = 'v5.0.0';
   private targetChip: ChipSpec;
 
   constructor(chip: ChipSpec) {
@@ -1520,7 +1524,7 @@ export class EdgeInferenceEngine {
           this.knowledgeBank = [...FACTORY_KNOWLEDGE];
         }
         if (savedVersion) {
-          this.currentVersion = savedVersion;
+          this.currentVersion = savedVersion === 'v1.0.0' ? 'v5.0.0' : savedVersion;
         }
       } catch {
         this.knowledgeBank = [...FACTORY_KNOWLEDGE];
@@ -1792,8 +1796,28 @@ private:
       }
     }
 
-    // 3. Only return code when the user explicitly asks for code/program/script/example
-    const asksForCode = /\b(code|program|script|write|implement|example|snippet|syntax|function|class)\b/i.test(cleanQuery);
+    // 3. Shared Deep CS/Algorithms/System Design/AI/Databases/Security Knowledge & Inline Math
+    const asksForCode =
+      cheatCodeMode === 'tech1.0' ||
+      /\b(code|program|script|write|implement|example|snippet|syntax|function|class|typescript|python|java|c\+\+)\b/i.test(
+        cleanQuery
+      );
+    const inlineMath = extractAndVerifyInlineMath(cleanQuery);
+    const deepMatch = findDeepKnowledgeFallback(cleanQuery, asksForCode);
+    if (deepMatch) {
+      if (inlineMath.length > 0) {
+        return `${deepMatch.text}\n\nExact Verified Calculations:\n${inlineMath
+          .map((m) => `• ${m.expression} = ${m.result}`)
+          .join('\n')}`;
+      }
+      return deepMatch.text;
+    }
+
+    if (inlineMath.length > 0) {
+      return `Exact Verified Calculations:\n${inlineMath
+        .map((m) => `• ${m.expression} = ${m.result}`)
+        .join('\n')}`;
+    }
 
     if (cleanQuery.includes('python') || cleanQuery.includes('django') || cleanQuery.includes('fastapi') || cleanQuery.includes('flask') || cleanQuery.includes('numpy') || cleanQuery.includes('pandas') || cleanQuery.includes('.py')) {
       return asksForCode
@@ -2012,7 +2036,9 @@ private:
           confidence = Math.min(99.4, 78 + highestScore * 1.4);
         } else {
           const directFact = this.solveOfflineGeneralDoubt(cleanQuery, _options?.userMemory, activeMode);
-          const isFallbackTip = directFact.startsWith('This open-ended question requires Gateway Connected mode');
+          const isFallbackTip =
+            directFact.startsWith('This open-ended question requires Gateway Connected mode') ||
+            directFact.startsWith("I'm ready to explore");
           if (bestMatch && highestScore >= 8 && isFallbackTip) {
             let template = bestMatch.responseTemplate;
             if (!asksForCode) {
@@ -2024,7 +2050,7 @@ private:
           } else {
             responseText = directFact + numericContext;
             triggeredAction = isFallbackTip ? 'ONLINE_ESCALATION_HINT' : 'OFFLINE_DIRECT_FACT';
-            confidence = isFallbackTip ? 74.0 : 97.5;
+            confidence = isFallbackTip ? 74.0 : 98.2;
           }
         }
       }
