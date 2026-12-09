@@ -2,11 +2,9 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { sound } from '../services/soundEffects';
 import {
   BuiltAppPreview,
-  BuiltVideoProject,
   GroundingSource,
 } from '../types/edge';
 import { buildOfflineAdaptiveApp, buildOfflineStorefrontHtml } from '../services/appBuilderFallback';
-import { VideoEditorPro } from './VideoEditorPro';
 import {
   downloadReportPdf,
   printReportHtml,
@@ -15,7 +13,6 @@ import {
 import {
   Image as ImageIcon,
   FileText,
-  Film,
   BarChart3,
   Globe,
   Sparkles,
@@ -36,15 +33,13 @@ import {
   Wand2,
 } from 'lucide-react';
 
-export type StudioTab = 'poster' | 'report' | 'video' | 'analytics' | 'builder';
+export type StudioTab = 'poster' | 'report' | 'analytics' | 'builder';
 
 interface CreatorBusinessStudioProps {
   isAirGapped: boolean;
   onLogActivity?: (summary: string, category: 'chat' | 'gadget' | 'family' | 'engineering') => void;
   incomingApp?: BuiltAppPreview | null;
   onClearIncomingApp?: () => void;
-  incomingVideo?: BuiltVideoProject | null;
-  onClearIncomingVideo?: () => void;
   incomingStudioTask?: { tab: StudioTab; prompt: string } | null;
   onClearIncomingTask?: () => void;
 }
@@ -198,8 +193,6 @@ export const CreatorBusinessStudio: React.FC<CreatorBusinessStudioProps> = ({
   onLogActivity,
   incomingApp,
   onClearIncomingApp,
-  incomingVideo,
-  onClearIncomingVideo,
   incomingStudioTask,
   onClearIncomingTask,
 }) => {
@@ -506,16 +499,7 @@ ${(reportData.sections || []).map((s) => `<h2>${s.heading}</h2><p>${s.analysis}<
     sound.playOtaSuccess();
   };
 
-  // ==================== 3. AI VIDEO EDITOR PRO STATE ====================
-  const [pendingVideoPrompt, setPendingVideoPrompt] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (incomingVideo) {
-      setStudioTab('video');
-    }
-  }, [incomingVideo]);
-
-  // ==================== 4. BUSINESS ANALYTICS HUB STATE ====================
+  // ==================== 3. BUSINESS ANALYTICS HUB STATE ====================
   const [csvInput, setCsvInput] = useState(SAMPLE_DATASETS.ecommerce.csv);
   const [analyticsGoal, setAnalyticsGoal] = useState(
     'Identify profit bottlenecks, improve ROAS, and forecast Q1 growth strategy'
@@ -648,8 +632,6 @@ ${(reportData.sections || []).map((s) => `<h2>${s.heading}</h2><p>${s.analysis}<
         setBuilderPrompt(incomingStudioTask.prompt);
       } else if (incomingStudioTask.tab === 'poster') {
         setPosterPrompt(incomingStudioTask.prompt);
-      } else if (incomingStudioTask.tab === 'video') {
-        setPendingVideoPrompt(incomingStudioTask.prompt);
       }
       onClearIncomingTask?.();
     }
@@ -712,7 +694,6 @@ ${(reportData.sections || []).map((s) => `<h2>${s.heading}</h2><p>${s.analysis}<
   const tabs: { id: StudioTab; label: string; icon: React.ReactNode }[] = [
     { id: 'poster', label: 'Poster Designer', icon: <ImageIcon className="w-4 h-4" /> },
     { id: 'report', label: 'Report Builder', icon: <FileText className="w-4 h-4" /> },
-    { id: 'video', label: 'AI Video Editor Pro', icon: <Film className="w-4 h-4" /> },
     { id: 'analytics', label: 'Business Analytics', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'builder', label: 'Store & App Builder', icon: <ShoppingBag className="w-4 h-4" /> },
   ];
@@ -1026,19 +1007,7 @@ ${(reportData.sections || []).map((s) => `<h2>${s.heading}</h2><p>${s.analysis}<
         </div>
       )}
 
-      {/* ==================== TAB 3: ASSF AI VIDEO EDITOR PRO ==================== */}
-      {studioTab === 'video' && (
-        <VideoEditorPro
-          isAirGapped={isAirGapped}
-          incomingVideo={incomingVideo}
-          onClearIncomingVideo={onClearIncomingVideo}
-          initialPrompt={pendingVideoPrompt}
-          onClearInitialPrompt={() => setPendingVideoPrompt(null)}
-          onLogActivity={onLogActivity}
-        />
-      )}
-
-      {/* ==================== TAB 4: BUSINESS ANALYTICS HUB ==================== */}
+      {/* ==================== TAB 3: BUSINESS ANALYTICS HUB ==================== */}
       {studioTab === 'analytics' && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">

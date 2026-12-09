@@ -127,17 +127,33 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     accentColor: '#f472b6',
   },
   {
-    id: 'studio',
+    id: 'video',
     number: '07',
-    title: 'Creator & Biz · Posters, Reports, Video, Analytics & Store Builder',
+    title: 'Video Editor · Upload, AI Copilot & Multi-Track Film Export',
+    targetTab: 'video',
+    durationSec: 8,
+    summary: 'Upload your own video clips or describe any video and edit scenes, color grades, subtitles, and 30/60 FPS .WebM.',
+    narration:
+      'In the Video Editor section, upload your own video or generate new scenes from a prompt, then ask ASSF AI to edit cuts, color grading, captions, and soundtrack before exporting.',
+    keyTakeaways: [
+      'Upload existing video files or generate any video scene with AI Copilot',
+      'Edit timeline cuts, transitions, color grades, subtitles, and music in one place',
+      'Export 1080p 30/60 FPS .WebM films ready to download',
+    ],
+    accentColor: '#a78bfa',
+  },
+  {
+    id: 'studio',
+    number: '08',
+    title: 'Creator & Biz · Posters, Reports, Analytics & Store Builder',
     targetTab: 'studio',
     durationSec: 8,
-    summary: 'Create marketing posters, reports, promo videos, business analytics, and product-selling websites.',
+    summary: 'Create marketing posters, reports, business analytics, and product-selling websites.',
     narration:
-      'In Creator and Biz Studio, design export-ready posters in PNG, build executive reports with live web citations, render animated promo videos, analyze business profit and ROAS, and generate working online stores and web apps.',
+      'In Creator and Biz Studio, design export-ready posters in PNG, build executive reports with live web citations, analyze business profit and ROAS, and generate working online stores and web apps.',
     keyTakeaways: [
       'Poster Designer exports crisp PNG flyers in multiple sizes',
-      'AI Video Editor Pro edits multi-track timelines & exports 30/60 FPS .webm films',
+      'Report Builder & Business Analytics export instant PDFs and Markdown',
       'Store & App Builder previews live e-commerce websites with working carts',
     ],
     accentColor: '#38bdf8',
@@ -188,9 +204,16 @@ const GUIDER_FAQ: { question: string; answer: string; actionTab?: MainTab; actio
     actionLabel: 'Open Silicon & OTA',
   },
   {
-    question: 'How do I create posters, reports, videos, analytics, or a shopping website?',
+    question: 'How do I create or edit videos with ASSF AI?',
     answer:
-      'Open "Creator & Biz" in the top bar. Pick Poster Designer (PNG), Report Builder (HTML/Markdown), AI Video Editor Pro (multi-track timeline & .WebM export), Business Analytics (CSV + AI insights), or Store & App Builder (live product website with cart).',
+      'Open "Video Editor" in the top menu or left sidebar icon rail. Upload your own video or generate scenes from any prompt, customize cuts, color grade, subtitles, and soundtrack, and export .WebM.',
+    actionTab: 'video',
+    actionLabel: 'Open Video Editor',
+  },
+  {
+    question: 'How do I create posters, reports, analytics, or a shopping website?',
+    answer:
+      'Open "Creator & Biz" in the top bar. Pick Poster Designer (PNG), Report Builder (PDF/HTML/MD), Business Analytics (CSV + AI insights), or Store & App Builder (live product website with cart).',
     actionTab: 'studio',
     actionLabel: 'Open Creator & Biz',
   },
@@ -554,7 +577,7 @@ export const GuiderVideoStudio: React.FC<GuiderVideoStudioProps> = ({
       ctx.fillRect(12, 10, 210, 22);
       ctx.fillStyle = accent;
       ctx.font = '700 10px "JetBrains Mono", monospace';
-      ctx.fillText(`DEMO SCENE ${activeChapter.number} / 06 · LIVE`, 18, 25);
+      ctx.fillText(`DEMO SCENE ${activeChapter.number} / 0${GUIDE_CHAPTERS.length} · LIVE`, 18, 25);
 
       ctx.restore();
       animFrame = requestAnimationFrame(drawScene);
@@ -626,7 +649,8 @@ export const GuiderVideoStudio: React.FC<GuiderVideoStudioProps> = ({
         (lower.includes('python') && f.actionTab === 'python') ||
         (lower.includes('chip') && f.actionTab === 'hardware') ||
         (lower.includes('offline') && f.actionTab === 'hardware') ||
-        ((lower.includes('poster') || lower.includes('report') || lower.includes('video') || lower.includes('analytics') || lower.includes('website') || lower.includes('store') || lower.includes('studio')) && f.actionTab === 'studio')
+        (lower.includes('video') && f.actionTab === 'video') ||
+        ((lower.includes('poster') || lower.includes('report') || lower.includes('analytics') || lower.includes('website') || lower.includes('store') || lower.includes('studio')) && f.actionTab === 'studio')
     );
 
     if (!matched) {

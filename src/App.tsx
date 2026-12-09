@@ -1044,8 +1044,6 @@ export default function App() {
               onLogActivity={(summary, cat) => logFamilyActivity(summary, cat)}
               incomingApp={incomingBuilderApp}
               onClearIncomingApp={() => setIncomingBuilderApp(null)}
-              incomingVideo={incomingVideoProject}
-              onClearIncomingVideo={() => setIncomingVideoProject(null)}
               incomingStudioTask={incomingStudioTask}
               onClearIncomingTask={() => setIncomingStudioTask(null)}
             />

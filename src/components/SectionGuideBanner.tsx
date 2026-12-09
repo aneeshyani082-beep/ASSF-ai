@@ -31,7 +31,7 @@ const SECTION_GUIDE_COPY: Record<
     ],
   },
   video: {
-    chapterId: 'studio',
+    chapterId: 'video',
     title: 'ASSF AI Video Studio & Editor',
     plainSummary:
       'Upload your own video clips, photos, or text prompts and let ASSF AI edit scenes, pacing, color grades, subtitles, music, and export .WebM.',
@@ -45,11 +45,11 @@ const SECTION_GUIDE_COPY: Record<
     chapterId: 'studio',
     title: 'Creator, Business Analytics & App Builder Studio',
     plainSummary:
-      'Design marketing posters (PNG), generate grounded executive reports, animate promo videos (.WebM), analyze business CSV metrics, and build product-selling websites or apps.',
+      'Design marketing posters (PNG), generate grounded executive reports, analyze business CSV metrics, and build product-selling websites or apps.',
     quickSteps: [
-      'Choose Poster, Report, Video, Analytics, or Store Builder',
+      'Choose Poster, Report, Analytics, or Store Builder',
       'Enter your idea or CSV numbers and generate with AI',
-      'Preview live and download PNG, HTML, MD, or WebM video',
+      'Preview live and download PNG, HTML, MD, or PDF',
     ],
   },
   family: {
