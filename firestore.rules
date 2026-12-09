@@ -1,0 +1,109 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidUserMemory(data) {
+      return data.keys().hasAll(['uid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'nickname',
+          'roleOrWork',
+          'mainGoal',
+          'interests',
+          'recentMood',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidOptionalString(data, 'email', 160)
+        && isValidOptionalString(data, 'displayName', 100)
+        && isValidOptionalString(data, 'nickname', 60)
+        && isValidOptionalString(data, 'roleOrWork', 120)
+        && isValidOptionalString(data, 'mainGoal', 200)
+        && isValidOptionalString(data, 'interests', 200)
+        && (!( 'recentMood' in data ) || (
+          data.recentMood is string
+          && data.recentMood.size() <= 24
+          && data.recentMood in ['neutral', 'happy', 'sad', 'stressed', 'motivated']
+        ))
+        && isValidOptionalString(data, 'notes', 400)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/private/memory {
+      allow get: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isEmailVerified();
+
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isEmailVerified()
+        && isValidUserMemory(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isEmailVerified()
+        && isValidUserMemory(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email',
+          'displayName',
+          'nickname',
+          'roleOrWork',
+          'mainGoal',
+          'interests',
+          'recentMood',
+          'notes',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isEmailVerified();
+    }
+  }
+}

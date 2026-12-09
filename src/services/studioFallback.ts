@@ -3,6 +3,12 @@ import {
   BuiltReportData,
   BuiltVisualSvgData,
 } from '../types/edge';
+import type { AssfCheatCodeMode } from '../utils/cheatCodes';
+import {
+  buildAccurateCompanionResponse,
+  matchCreatorInquiry,
+  type UserProfileMemory,
+} from '../utils/userMemory';
 
 export function isReportRequestPrompt(prompt: string): boolean {
   const lower = prompt.toLowerCase();
@@ -98,7 +104,11 @@ export function tryUnitConversionFastPath(cleanPrompt: string): {
   };
 }
 
-export function tryInstantLocalFastPath(prompt: string): {
+export function tryInstantLocalFastPath(
+  prompt: string,
+  userMemory?: UserProfileMemory,
+  cheatCodeMode: AssfCheatCodeMode = 'default'
+): {
   text: string;
   toolsUsed: string[];
   category: string;
@@ -106,29 +116,18 @@ export function tryInstantLocalFastPath(prompt: string): {
   const clean = prompt.trim();
   const lower = clean.toLowerCase();
 
-  // 1. Creator & Creation fast-path (<1ms)
-  if (
-    /\b(who\s+is\s+(the\s+)?(creator|founder|fahad\s*sha)|tell\s+(me\s+)?about\s+(the\s+)?(creator|founder|fahad\s*sha)|what\s+does\s+(the\s+)?(creator|fahad\s*sha)\s+do|about\s+(the\s+)?creator)\b/i.test(
-      lower
-    )
-  ) {
-    return {
-      text: 'Fahadsha — the creator of ASSF and founder of ASSF Technology — is an entrepreneur working on different up-growing, futuristic modes of system development, spanning autonomous edge AI, self-updating silicon frameworks, and next-generation multimodal computing.',
-      toolsUsed: ['Instant Identity Core (<1ms)'],
-      category: 'General',
-    };
-  }
+  // 1. Creator & Creation fast-path (<1ms, handles "creater" typo & Fahadsha)
+  const creatorHit = matchCreatorInquiry(clean);
+  if (creatorHit) return creatorHit;
 
+  // 1b. "What do you know about me" / "Help to know me" instant memory response (<1ms)
   if (
-    /\b(who\s+(created|made|built|developed|owns|powers)\s+(you|assf)|created\s+by|creator\s+of\s+assf|about\s+(the\s+)?creation|assf\s+creation)\b/i.test(
+    /\b(what\s+do\s+you\s+know\s+about\s+me|know\s+about\s+me|help\s+(?:me\s+)?to\s+know|get\s+to\s+know\s+(?:me|the\s+user)|tell\s+me\s+what\s+you\s+remember)\b/i.test(
       lower
     )
   ) {
-    return {
-      text: 'ASSF was created by Fahadsha and ASSF Technology, powered by Gemini Argon. Fahadsha is an entrepreneur working on different up-growing, futuristic modes of system development.',
-      toolsUsed: ['Instant Identity Core (<1ms)'],
-      category: 'General',
-    };
+    const memResp = buildAccurateCompanionResponse(clean, userMemory, cheatCodeMode);
+    if (memResp) return memResp;
   }
 
   // 2. Unit conversion fast-path (<1ms)

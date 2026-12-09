@@ -1,4 +1,5 @@
 import {
+  BuiltPhotoProject,
   BuiltVideoProject,
   VideoActorType,
   VideoAspectRatio,
@@ -14,12 +15,14 @@ import {
   VideoVisualStyle,
   VideoWeatherType,
 } from '../types/edge';
+import { getFilmGrainPatternCanvas } from './photoStudioEngine';
 import {
-  buildRealisticSceneSvg,
-  detectPhotoTheme,
-  getFilmGrainPatternCanvas,
-  getLightingPalette,
-} from './photoStudioEngine';
+  analyzeMediaPrompt,
+  buildStoryAccurateVideoScenes,
+  composeVideoBackgroundSvg,
+  composeVideoCustomActorSvg,
+  detectAccurateVideoIntent,
+} from '../utils/universalVisualEngine';
 
 export const DEFAULT_VIDEO_COLOR_SETTINGS: VideoColorSettings = {
   brightness: 100,
@@ -32,40 +35,18 @@ export const DEFAULT_VIDEO_COLOR_SETTINGS: VideoColorSettings = {
 };
 
 export function isVideoRequestPrompt(prompt: string): boolean {
-  const lower = prompt.toLowerCase();
-  const actionVerb =
-    /\b(make|create|build|generate|produce|render|animate|design|craft|direct|shoot|turn|show|give|want|need|do|compose|prepare)\b/.test(
-      lower
-    );
-  const videoNoun =
-    /\b(video|videos|reel|reels|short|shorts|trailer|commercial|promo|explainer|animation|animated|cartoon|storyboard|clip|cinema|film|movie|motion|documentary|timelapse|music video)\b/.test(
-      lower
-    );
-  const explicitAiVideo =
-    /\b(ai video|original video|text to video|image to video|animate this|realistic the video|realistic video|video of|video about|video for|movie of|film of|cartoon of|animation of)\b/.test(
-      lower
-    );
-  return explicitAiVideo || (actionVerb && videoNoun);
+  return detectAccurateVideoIntent(prompt);
 }
 
 export function detectAspectRatioFromPrompt(prompt: string): VideoAspectRatio {
-  const lower = prompt.toLowerCase();
-  if (/\b(9:16|vertical|reel|reels|short|shorts|tiktok|instagram story|portrait)\b/.test(lower)) {
-    return '9:16';
-  }
-  if (/\b(1:1|square|instagram post|feed post|carousel)\b/.test(lower)) {
-    return '1:1';
-  }
+  const ar = analyzeMediaPrompt(prompt).aspectRatio;
+  if (ar === '9:16') return '9:16';
+  if (ar === '1:1') return '1:1';
   return '16:9';
 }
 
 export function detectMoodFromPrompt(prompt: string): VideoMood {
-  const lower = prompt.toLowerCase();
-  if (/\b(cyber|robot|ai|quantum|chip|tech|future|neon|hacker)\b/.test(lower)) return 'cyber';
-  if (/\b(upbeat|sale|discount|party|energy|launch|shop|store|fast|promo)\b/.test(lower)) return 'upbeat';
-  if (/\b(calm|nature|ocean|forest|meditat|relax|sleep|ambient|peace)\b/.test(lower)) return 'ambient';
-  if (/\b(hero|inspir|dream|mission|achieve|story|education|vision)\b/.test(lower)) return 'inspiring';
-  return 'cinematic';
+  return analyzeMediaPrompt(prompt).mood;
 }
 
 export function detectColorGradeFromMood(mood: VideoMood): VideoColorGrade {
@@ -76,48 +57,15 @@ export function detectColorGradeFromMood(mood: VideoMood): VideoColorGrade {
 }
 
 export function detectActorFromPrompt(text: string): VideoActorType {
-  const lower = text.toLowerCase();
-  if (/\b(rockets?|starships?|launch|missiles?|liftoff|falcon|shuttles?|boosters?)\b/.test(lower)) return 'rocket';
-  if (/\b(astronauts?|cosmonauts?|spacewalk|mars landing|moon walk|lunar)\b/.test(lower)) return 'astronaut';
-  if (/\b(dragons?|phoenix\w*|griffins?|pegasus|butterflies|butterfly|winged)\b/.test(lower)) return 'dragon';
-  if (/\b(volcano(?:es)?|eruptions?|magma|lava|craters?)\b/.test(lower)) return 'volcano';
-  if (/\b(fireworks?|festivals?|diwali|new year|birthdays?|weddings?|celebrations?|carnivals?)\b/.test(lower)) return 'fireworks';
-  if (/\b(lions?|tigers?|cheetahs?|leopards?|panthers?|cats?|kittens?|dogs?|puppies|wolves|wolf|fox(?:es)?|horses?|deer|elephants?|safari|wildlife|animals?)\b/.test(lower)) return 'lion-cat';
-  if (/\b(dance|dancers?|dancing|concerts?|singers?|djs?|music|guitar|piano|stage|chefs?|cook|cooking|recipe|kitchen|party)\b/.test(lower)) return 'dancer';
-  if (/\b(cars?|supercars?|hypercars?|sports cars?|racing|racecars?|ferrari|lamborghini|porsche|tesla|evs?|motorcycles?|highway|drift)\b/.test(lower)) return 'car';
-  if (/\b(trains?|bullet trains?|shinkansen|subway|metro|rail|locomotives?)\b/.test(lower)) return 'train';
-  if (/\b(drones?|quadcopters?|uavs?|flying cars?|evtol|air taxi)\b/.test(lower)) return 'drone';
-  if (/\b(airplanes?|aircraft|jets?|fighter jets?|planes?|aviation|flight|boeing|airbus)\b/.test(lower)) return 'plane';
-  if (/\b(whales?|dolphins?|sharks?|marine|underwater|coral|reef|diving|submarines?|ocean)\b/.test(lower)) return 'whale';
-  if (/\b(waterfalls?|cascades?|rapids|rivers?|rainforest|jungle)\b/.test(lower)) return 'waterfall';
-  if (/\b(runners?|sprint|sprinters?|athletes?|marathon|joggers?|fitness|sports?|football|soccer|basketball)\b/.test(lower)) return 'runner';
-  if (/\b(birds?|eagles?|falcons?|seagulls?|flock|meadow|forest|mountains?|valley|sunrise|sunset)\b/.test(lower)) return 'birds';
-  if (/\b(robots?|androids?|humanoids?|cyborgs?|mechs?|robotics|automation)\b/.test(lower)) return 'robot';
-  if (/\b(orbit|earth|satellites?|iss|planets?|cosmos|galaxy|space)\b/.test(lower)) return 'earth-orbit';
-  if (/\b(earbuds?|watch(?:es)?|smartwatch(?:es)?|phones?|smartphones?|laptops?|headphones?|cameras?|shoes?|perfumes?|bottles?|products?|gadgets?)\b/.test(lower)) return 'product-hero';
-  if (/\b(neural|quantum|chips?|silicon|ai core|brain|processors?|circuit|matrix|network)\b/.test(lower)) return 'neural-core';
-  return 'birds';
+  return analyzeMediaPrompt(text).videoActor;
 }
 
 export function detectWeatherFromPrompt(text: string): VideoWeatherType {
-  const lower = text.toLowerCase();
-  if (/\b(rain|storm|monsoon|thunder|wet|drizzle|downpour)\b/.test(lower)) return 'rain';
-  if (/\b(snow|winter|blizzard|arctic|glacier|frost|ice)\b/.test(lower)) return 'snow';
-  if (/\b(fire|flame|volcano|lava|ember|sparks|dragon|firework|rocket|launch|desert|mars)\b/.test(lower)) return 'embers';
-  if (/\b(speed|fast|race|racing|hypercar|drift|turbo|jet|bullet train|hyperloop)\b/.test(lower)) return 'speedlines';
-  if (/\b(space|galaxy|cosmos|nebula|night|moon|star|orbit|astronaut|wedding|birthday)\b/.test(lower)) return 'stars';
-  if (/\b(sunrise|sunset|golden|forest|meadow|spring|flower|sunny)\b/.test(lower)) return 'pollen';
-  return 'pollen';
+  return analyzeMediaPrompt(text).weather;
 }
 
 export function detectTimeOfDayFromPrompt(text: string): VideoTimeOfDay {
-  const lower = text.toLowerCase();
-  if (/\b(sunrise|dawn|morning)\b/.test(lower)) return 'sunrise';
-  if (/\b(sunset|dusk|twilight|evening)\b/.test(lower)) return 'sunset';
-  if (/\b(golden hour|amber sky|warm horizon)\b/.test(lower)) return 'golden-hour';
-  if (/\b(night|midnight|neon|cyber|dark|cosmos|space|galaxy|moon|stars)\b/.test(lower)) return 'night';
-  if (/\b(noon|bright day|afternoon|sunny day)\b/.test(lower)) return 'day';
-  return 'golden-hour';
+  return analyzeMediaPrompt(text).timeOfDay;
 }
 
 const VIDEO_PALETTES: Record<VideoPalette, [string, string, string]> = {
@@ -134,168 +82,59 @@ export function buildProceduralSceneArtworkSvg(
   sceneIdx: number,
   palette: VideoPalette = 'cyan'
 ): string {
-  const theme = detectPhotoTheme(topic);
-  const lightingMap: Record<
-    VideoPalette,
-    'golden-hour' | 'cosmic-glow' | 'neon-night' | 'overcast-soft' | 'studio-rim'
-  > = {
-    cyan: 'studio-rim',
-    emerald: 'overcast-soft',
-    amber: 'golden-hour',
-    violet: 'cosmic-glow',
-    rose: 'neon-night',
-    gold: 'golden-hour',
-  };
-  const lighting = lightingMap[palette] || 'studio-rim';
-  const palColors = getLightingPalette(lighting, theme);
-  return buildRealisticSceneSvg(topic, theme, lighting, palColors, sceneIdx + 1);
+  const accent = VIDEO_PALETTES[palette]?.[2] || '#22d3ee';
+  return composeVideoBackgroundSvg(topic, accent, sceneIdx + 1);
 }
 
 export function buildOfflineVideoProject(prompt: string, sourceImage?: string): BuiltVideoProject {
-  const clean = prompt.trim() || 'ASSF Advanced AI Showcase';
-  const aspectRatio = detectAspectRatioFromPrompt(clean);
-  const mood = detectMoodFromPrompt(clean);
-  const colorGrade = detectColorGradeFromMood(mood);
-  const actor = sourceImage ? ('none' as VideoActorType) : detectActorFromPrompt(clean);
-  const weather = detectWeatherFromPrompt(clean);
-  const timeOfDay = detectTimeOfDayFromPrompt(clean);
-
-  const shortTopic =
-    clean
-      .replace(
-        /^(make|create|build|generate|produce|design|direct|animate)\s+(an?\s+)?(original\s+)?(realistic\s+)?(more\s+realistic\s+)?(advanced\s+)?(ai\s+)?(short\s+)?(cinematic\s+)?(video|reel|promo|explainer|clip|film|animation)?\s*(about|on|for|of|from)?\s*/i,
-        ''
-      )
-      .trim()
-      .slice(0, 48) || 'Original AI Vision';
-
-  const titleCase = shortTopic.charAt(0).toUpperCase() + shortTopic.slice(1);
-  const styleByActor: Record<VideoActorType, VideoVisualStyle> = {
-    auto: 'aurora',
-    car: 'cityscape',
-    rocket: 'rocket',
-    astronaut: 'cosmos',
-    plane: 'aurora',
-    drone: 'cityscape',
-    whale: 'wave',
-    runner: 'particles',
-    birds: 'aurora',
-    robot: 'neural',
-    'earth-orbit': 'orbits',
-    'product-hero': 'bars',
-    'neural-core': 'neural',
-    waterfall: 'wave',
-    train: 'cityscape',
-    'lion-cat': 'aurora',
-    dragon: 'cosmos',
-    fireworks: 'particles',
-    volcano: 'aurora',
-    dancer: 'bars',
-    'custom-svg': 'aurora',
-    none: 'aurora',
-  };
-  const baseStyle = styleByActor[actor] || 'aurora';
-  const palPool: VideoPalette[] =
-    timeOfDay === 'night'
-      ? ['cyan', 'violet', 'rose', 'amber']
-      : timeOfDay === 'sunrise' || timeOfDay === 'sunset' || timeOfDay === 'golden-hour'
-      ? ['amber', 'gold', 'rose', 'cyan']
-      : ['emerald', 'cyan', 'amber', 'violet'];
-
-  const scenes: VideoScene[] = [
-    {
-      title: 'Scene 01 · Establishing',
-      headline: titleCase,
-      caption: `Wide atmospheric view: ${clean.slice(0, 72)}`,
-      metricBadge: 'SCENE I',
-      voiceover: `${titleCase}. Opening wide shot capturing depth, atmosphere, and motion.`,
-      subtitle: `${titleCase} — Wide establishing shot`,
-      durationSec: 4,
-      palette: palPool[0],
-      visualStyle: baseStyle,
-      cameraMotion: 'zoom-in',
-      motionIntensity: 1.05,
-      parallaxDepth: 1.2,
-      animatedSubject: actor,
-      weatherFx: weather,
-      timeOfDay,
-      transition: 'dissolve',
-      transitionSec: 0.55,
-      sceneArtworkSvg: sourceImage ? undefined : buildProceduralSceneArtworkSvg(clean, 0, palPool[0]),
-    },
-    {
-      title: 'Scene 02 · Action Motion',
-      headline: 'Forward Momentum',
-      caption: `Dynamic tracking shot following ${titleCase.slice(0, 44)} in real time.`,
-      metricBadge: 'TRACKING',
-      voiceover: `Tracking every detail in motion as ${titleCase} accelerates through the scene.`,
-      subtitle: `Dynamic tracking of ${titleCase.slice(0, 38)}`,
-      durationSec: 4,
-      palette: palPool[1],
-      visualStyle: baseStyle,
-      cameraMotion: 'pan-right',
-      motionIntensity: 1.2,
-      parallaxDepth: 1.35,
-      animatedSubject: actor,
-      weatherFx: weather,
-      timeOfDay,
-      transition: 'slide-left',
-      transitionSec: 0.5,
-      sceneArtworkSvg: sourceImage ? undefined : buildProceduralSceneArtworkSvg(clean, 1, palPool[1]),
-    },
-    {
-      title: 'Scene 03 · Peak Climax',
-      headline: 'Peak Intensity',
-      caption: 'Multi-plane parallax sweep with volumetric rays and living physics.',
-      metricBadge: 'CLIMAX',
-      voiceover: 'Light, atmosphere, and kinetic energy converge at peak intensity.',
-      subtitle: 'Volumetric light & peak kinetic action',
-      durationSec: 4,
-      palette: palPool[2],
-      visualStyle: baseStyle,
-      cameraMotion: 'ken-burns',
-      motionIntensity: 1.35,
-      parallaxDepth: 1.45,
-      animatedSubject: actor,
-      weatherFx: actor === 'car' || actor === 'train' || actor === 'plane' ? 'speedlines' : weather,
-      timeOfDay,
-      transition: 'zoom-blur',
-      transitionSec: 0.45,
-      sceneArtworkSvg: sourceImage ? undefined : buildProceduralSceneArtworkSvg(clean, 2, palPool[2]),
-    },
-    {
-      title: 'Scene 04 · Finale Horizon',
-      headline: `${titleCase.split(' ').slice(0, 3).join(' ')} · Finale`,
-      caption: 'Sweeping pull-back reveal across glowing horizon light.',
-      metricBadge: 'FINALE',
-      voiceover: `Closing on the glowing horizon of ${titleCase}.`,
-      subtitle: `${titleCase} — Closing horizon shot`,
-      durationSec: 4,
-      palette: palPool[3],
-      visualStyle: baseStyle,
-      cameraMotion: 'zoom-out',
-      motionIntensity: 1.0,
-      parallaxDepth: 1.15,
-      animatedSubject: actor,
-      weatherFx: weather,
-      timeOfDay: timeOfDay === 'sunrise' ? 'golden-hour' : timeOfDay,
-      transition: 'fade-black',
-      transitionSec: 0.65,
-      sceneArtworkSvg: sourceImage ? undefined : buildProceduralSceneArtworkSvg(clean, 3, palPool[3]),
-    },
-  ];
+  const analyzed = analyzeMediaPrompt(prompt);
+  const aspectRatio: VideoAspectRatio =
+    analyzed.aspectRatio === '9:16' ? '9:16' : analyzed.aspectRatio === '1:1' ? '1:1' : '16:9';
+  const mood = analyzed.mood;
+  const colorGrade =
+    analyzed.lighting === 'neon-night'
+      ? 'cyber-neon'
+      : analyzed.lighting === 'golden-hour'
+      ? 'warm-sunset'
+      : detectColorGradeFromMood(mood);
+  const scenes = buildStoryAccurateVideoScenes(analyzed.cleanPrompt, sourceImage);
 
   return {
-    title: titleCase,
+    title: analyzed.titleCase,
     aspectRatio,
     mood,
     colorGrade,
     hudMode: 'cinema',
-    fps: 30,
+    fps: /\b(60\s*fps|race|racing|supercar|speed|drone|jet|fighter|rocket|motorcycle)\b/i.test(analyzed.cleanPrompt)
+      ? 60
+      : 30,
     musicVolume: 0.7,
-    directorNotes: `Multi-plane ${mood} animation starring ${actor} at ${timeOfDay} with ${weather} physics.`,
+    directorNotes: `${analyzed.subjectLabel} · ${analyzed.environmentLabel} (${analyzed.timeOfDay}, ${analyzed.weather}).`,
     ...(sourceImage ? { sourceImage } : {}),
     scenes,
+  };
+}
+
+export function buildPhotoToVideoProject(photo: BuiltPhotoProject): BuiltVideoProject {
+  const promptText = `${photo.title} ${photo.lighting} ${photo.theme}`;
+  const base = buildOfflineVideoProject(promptText, photo.sourceImage);
+  const styleGradeMap: Record<string, VideoColorGrade> = {
+    'noir-bw': 'noir-contrast',
+    'cyber-neon': 'cyber-neon',
+    'warm-analog': 'warm-sunset',
+    'vivid-hdr': 'teal-orange',
+    'cinema-35mm': 'kodak-film',
+  };
+  const grade = (photo.styleGrade && styleGradeMap[photo.styleGrade]) || base.colorGrade || 'kodak-film';
+  const aspectRatio: VideoAspectRatio =
+    photo.aspectRatio === '9:16' ? '9:16' : photo.aspectRatio === '1:1' ? '1:1' : '16:9';
+
+  return {
+    ...base,
+    title: `${photo.title} · Motion Film`,
+    aspectRatio,
+    colorGrade: grade,
+    directorNotes: `Animated from photo composition (${photo.cameraLens}) with volumetric lighting & motion physics.`,
   };
 }
 
@@ -305,36 +144,35 @@ export function buildExtendedOfflineScenes(
   extraPrompt?: string
 ): VideoScene[] {
   const focus = extraPrompt?.trim() || projectTitle;
-  const actor = detectActorFromPrompt(focus);
-  const weather = detectWeatherFromPrompt(focus);
-  const timeOfDay = detectTimeOfDayFromPrompt(focus);
+  const analyzed = analyzeMediaPrompt(focus);
   const n1 = existingCount + 1;
   const n2 = existingCount + 2;
   return [
     {
-      title: `Scene 0${n1} · Next Chapter`,
-      headline: 'Evolving Horizon',
-      caption: `Continuing ${focus.slice(0, 64)} with shifting atmospheric light.`,
+      title: `Scene 0${n1} · ${analyzed.subjectLabel}`,
+      headline: `${analyzed.titleCase.split(' ').slice(0, 3).join(' ')} Evolves`,
+      caption: `Continuing ${focus.slice(0, 64)} across ${analyzed.environmentLabel.toLowerCase()}.`,
       metricBadge: 'CHAPTER II',
-      voiceover: `Continuing the visual journey of ${focus}, stepping deeper into motion.`,
+      voiceover: `Continuing ${focus} with evolving camera motion and depth.`,
       subtitle: `Chapter ${n1}: ${focus.slice(0, 48)}`,
       durationSec: 4,
       palette: 'rose',
       visualStyle: 'aurora',
       cameraMotion: 'pan-left',
-      motionIntensity: 1.15,
-      parallaxDepth: 1.25,
-      animatedSubject: actor,
-      weatherFx: weather,
-      timeOfDay,
+      motionIntensity: 1.18,
+      parallaxDepth: 1.28,
+      animatedSubject: analyzed.videoActor,
+      actorSvg: composeVideoCustomActorSvg(focus, '#fb7185', n1),
+      weatherFx: analyzed.weather,
+      timeOfDay: analyzed.timeOfDay,
       transition: 'dissolve',
       transitionSec: 0.55,
-      sceneArtworkSvg: buildProceduralSceneArtworkSvg(focus, n1, 'rose'),
+      sceneArtworkSvg: composeVideoBackgroundSvg(focus, '#fb7185', n1),
     },
     {
       title: `Scene 0${n2} · Closing Shot`,
-      headline: 'Enduring Vision',
-      caption: 'Sweeping finale across twilight sky and orchestral resolution.',
+      headline: 'Enduring Horizon',
+      caption: `Sweeping finale across ${analyzed.environmentLabel.toLowerCase()}.`,
       metricBadge: 'FINALE',
       voiceover: `${projectTitle} — closing scene.`,
       subtitle: `${projectTitle} · Closing sequence`,
@@ -343,19 +181,28 @@ export function buildExtendedOfflineScenes(
       visualStyle: 'cosmos',
       cameraMotion: 'zoom-out',
       motionIntensity: 1.0,
-      parallaxDepth: 1.1,
-      animatedSubject: actor,
-      weatherFx: weather,
+      parallaxDepth: 1.15,
+      animatedSubject: analyzed.videoActor,
+      actorSvg: composeVideoCustomActorSvg(focus, '#facc15', n2),
+      weatherFx: analyzed.weather,
       timeOfDay: 'sunset',
       transition: 'fade-black',
       transitionSec: 0.65,
-      sceneArtworkSvg: buildProceduralSceneArtworkSvg(focus, n2, 'gold'),
+      sceneArtworkSvg: composeVideoBackgroundSvg(focus, '#facc15', n2),
     },
   ];
 }
 
-// Cached rasterized SVG / source photo assets so 30fps playback stays silky smooth
+// Cached rasterized SVG / source photo assets with bounded LRU eviction so 30/60fps playback stays silky smooth
 const artworkImageCache = new Map<string, HTMLImageElement | 'loading' | 'error'>();
+
+function setArtworkCacheEntry(key: string, val: HTMLImageElement | 'loading' | 'error') {
+  if (artworkImageCache.size >= 64 && !artworkImageCache.has(key)) {
+    const oldestKey = artworkImageCache.keys().next().value;
+    if (oldestKey !== undefined) artworkImageCache.delete(oldestKey);
+  }
+  artworkImageCache.set(key, val);
+}
 
 function getCachedVisualImage(key: string, src: string): HTMLImageElement | null {
   const existing = artworkImageCache.get(key);
@@ -367,13 +214,13 @@ function getCachedVisualImage(key: string, src: string): HTMLImageElement | null
   }
 
   if (typeof Image === 'undefined') return null;
-  artworkImageCache.set(key, 'loading');
+  setArtworkCacheEntry(key, 'loading');
   const img = new Image();
   img.onload = () => {
-    artworkImageCache.set(key, img);
+    setArtworkCacheEntry(key, img);
   };
   img.onerror = () => {
-    artworkImageCache.set(key, 'error');
+    setArtworkCacheEntry(key, 'error');
   };
   img.src = src;
   return null;
@@ -388,11 +235,11 @@ export async function preloadVideoProjectAssets(project: BuiltVideoProject): Pro
       new Promise<void>((resolve) => {
         const img = new Image();
         img.onload = () => {
-          artworkImageCache.set(key, img);
+          setArtworkCacheEntry(key, img);
           resolve();
         };
         img.onerror = () => {
-          artworkImageCache.set(key, 'error');
+          setArtworkCacheEntry(key, 'error');
           resolve();
         };
         img.src = src;
@@ -2867,6 +2714,17 @@ export function applyOfflineAiVideoEdit(
   } else if (/\b(dance|dancers?|dancing|concerts?|music|stage|chefs?|cook)\b/.test(lower)) {
     next.scenes = next.scenes.map((sc) => ({ ...sc, animatedSubject: 'dancer' }));
     changes.push('Set animated actor to Stage Performer');
+  } else {
+    const analyzed = analyzeMediaPrompt(instruction);
+    if (analyzed.requiresCustomActorSvg) {
+      next.scenes = next.scenes.map((sc, i) => ({
+        ...sc,
+        animatedSubject: 'custom-svg',
+        actorSvg: composeVideoCustomActorSvg(instruction, '#22d3ee', i + 1),
+        sceneArtworkSvg: sc.mediaImage ? sc.sceneArtworkSvg : composeVideoBackgroundSvg(instruction, '#22d3ee', i + 1),
+      }));
+      changes.push(`Injected custom animated ${analyzed.subjectLabel} sprite`);
+    }
   }
 
   if (changes.length === 0) {

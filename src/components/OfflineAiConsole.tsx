@@ -37,6 +37,11 @@ import {
   CHEAT_CODE_PROFILES,
   parseCheatCodeInput,
 } from '../utils/cheatCodes';
+import {
+  extractUserMemoryUpdates,
+  type UserMood,
+  type UserProfileMemory,
+} from '../utils/userMemory';
 import { sound } from '../services/soundEffects';
 import { downloadAnswerPdf, printAnswerHtml } from '../services/pdfExport';
 import {
@@ -71,6 +76,9 @@ import {
   Hammer,
   Film,
   FileText,
+  UserCircle2,
+  SquarePen,
+  FolderPlus,
 } from 'lucide-react';
 
 interface OfflineAiConsoleProps {
@@ -93,6 +101,15 @@ interface OfflineAiConsoleProps {
   onOpenInVideoStudio?: (video: BuiltVideoProject) => void;
   onOpenInStudioTask?: (tab: 'report' | 'poster', prompt: string) => void;
   onAiEvolved?: (trigger: string, response: string, category?: string, nextPatchVersion?: string) => void;
+  activeProjectId?: string;
+  activeProjectTitle?: string;
+  onRequestNewProject?: () => void;
+  onRequestNewTab?: () => void;
+  userMemory?: UserProfileMemory;
+  onUpdateUserMemory?: (next: UserProfileMemory, learnedFields?: string[]) => void;
+  authUser?: { uid: string; email?: string | null; displayName?: string | null; photoURL?: string | null } | null;
+  onSignInGmail?: () => void;
+  isAuthSigningIn?: boolean;
 }
 
 type PromptCategory = 'all' | 'video' | 'lifestyle' | 'build' | 'tech' | 'btech' | 'vision' | 'python' | 'java' | 'cpp' | 'world' | 'silicon';
@@ -152,6 +169,15 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   onOpenInVideoStudio,
   onOpenInStudioTask,
   onAiEvolved,
+  activeProjectId = 'default',
+  activeProjectTitle,
+  onRequestNewProject,
+  onRequestNewTab,
+  userMemory,
+  onUpdateUserMemory,
+  authUser,
+  onSignInGmail,
+  isAuthSigningIn,
 }) => {
   const currentVersionRef = useRef(currentVersion);
   useEffect(() => {
@@ -159,31 +185,74 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   }, [currentVersion]);
 
   const sessionCacheRef = useRef<Map<string, { cachedAtMs: number; ttlMs: number; message: ChatMessage }>>(new Map());
+  const threadKey = `${activeProjectId}_${activeMember.id}`;
 
   const [appPreviewViewport, setAppPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
-  const [threadsByMember, setThreadsByMember] = useState<Record<string, ChatMessage[]>>(() => ({
-    [activeMember.id]: [createMemberWelcome(activeMember, familyName, chip, currentVersion)],
-  }));
+  const [threadsByMember, setThreadsByMember] = useState<Record<string, ChatMessage[]>>(() => {
+    try {
+      const raw = localStorage.getItem('assf_console_threads_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // Ignore storage read error
+    }
+    return {
+      [threadKey]: [createMemberWelcome(activeMember, familyName, chip, currentVersion)],
+    };
+  });
 
-  const messages = threadsByMember[activeMember.id] || [
-    createMemberWelcome(activeMember, familyName, chip, currentVersionRef.current),
+  const messages = threadsByMember[threadKey] || [
+    {
+      ...createMemberWelcome(activeMember, familyName, chip, currentVersionRef.current),
+      text: activeProjectTitle && activeProjectId !== 'default'
+        ? `[${activeProjectTitle} · ${activeMember.subAiName} · ${currentVersionRef.current}]\nFresh AI project workspace ready${userMemory?.nickname || userMemory?.displayName ? ` for ${userMemory.nickname || userMemory.displayName}` : ''}. Ask anything, generate photos/videos, or build interactive apps.`
+        : createMemberWelcome(activeMember, familyName, chip, currentVersionRef.current).text,
+    },
   ];
+
+  // Persist compact text chat history per project & sub-AI across tabs/reloads
+  useEffect(() => {
+    try {
+      const trimmed: Record<string, ChatMessage[]> = {};
+      const entries = Object.entries(threadsByMember).slice(-16);
+      for (const [k, list] of entries) {
+        trimmed[k] = list.slice(-24).map((m) => ({
+          ...m,
+          image: undefined,
+          builtApp: undefined,
+          builtVideo: undefined,
+          builtPhoto: undefined,
+        }));
+      }
+      localStorage.setItem('assf_console_threads_v1', JSON.stringify(trimmed));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [threadsByMember]);
 
   const setMessagesForActiveMember = useCallback(
     (updater: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => {
       setThreadsByMember((prev) => {
-        const current = prev[activeMember.id] || [
+        const current = prev[threadKey] || [
           createMemberWelcome(activeMember, familyName, chip, currentVersionRef.current),
         ];
         const next = typeof updater === 'function' ? updater(current) : updater;
-        return { ...prev, [activeMember.id]: next };
+        return { ...prev, [threadKey]: next };
       });
     },
-    [activeMember, familyName, chip]
+    [threadKey, activeMember, familyName, chip]
   );
 
   const [selectedLangCode, setSelectedLangCode] = useState<string>(activeMember.languageCode || 'auto');
   const [customLanguageInput, setCustomLanguageInput] = useState<string>(activeMember.customLanguage || '');
+  const [isMemoryModalOpen, setIsMemoryModalOpen] = useState<boolean>(false);
+  const [memoryDraft, setMemoryDraft] = useState<UserProfileMemory>(userMemory || {});
+
+  useEffect(() => {
+    setMemoryDraft(userMemory || {});
+  }, [userMemory]);
 
   useEffect(() => {
     setSelectedLangCode(activeMember.languageCode || 'auto');
@@ -585,9 +654,25 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
 
     const activeCleanText = cleanPromptForQuery || query.trim();
 
+    // Extract & persist any personal facts / mood shared by the user immediately
+    const extracted = activeCleanText
+      ? extractUserMemoryUpdates(activeCleanText, userMemory || {})
+      : { next: userMemory || {}, learnedFields: [] };
+    const memoryForTurn = extracted.next;
+    if (
+      extracted.learnedFields.length > 0 ||
+      (extracted.next.recentMood && extracted.next.recentMood !== userMemory?.recentMood)
+    ) {
+      onUpdateUserMemory?.(extracted.next, extracted.learnedFields);
+      if (extracted.learnedFields.length > 0) {
+        setFlashSyncToast(`Remembered about you: ${extracted.learnedFields.join(' · ')}`);
+        setTimeout(() => setFlashSyncToast(null), 3200);
+      }
+    }
+
     // Ultra-fast client instant path (<2ms) for creator info & pure math when no files/images attached
     if (!imageToSend && !docToSend && activeCleanText) {
-      const instantLocal = tryInstantLocalFastPath(activeCleanText);
+      const instantLocal = tryInstantLocalFastPath(activeCleanText, memoryForTurn, resolvedCheatMode);
       if (instantLocal) {
         const latencyMs = Number(Math.max(0.8, performance.now() - reqStartMs).toFixed(1));
         const modeBadge =
@@ -715,6 +800,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
             useLiveSearch,
             reasoningDepth,
             cheatCodeMode: resolvedCheatMode,
+            userMemory: memoryForTurn,
           }),
         });
 
@@ -982,6 +1068,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       memberName: activeMember.name,
       languageLabel: activeLanguageLabel,
       cheatCodeMode: resolvedCheatMode,
+      userMemory: memoryForTurn,
     });
 
     let finalResponse = offlineBuiltVideo
@@ -1097,30 +1184,42 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       category: 'video',
       badge: 'AI Photo',
     },
-    // Lifestyle, Daily Advice & Human Companion
+    // Lifestyle, Companion, Emotions & Knowing the User
+    {
+      label: 'Help To Know Me',
+      prompt: 'Help me get to know each other better and remember what matters most to me',
+      category: 'lifestyle',
+      badge: 'Know You',
+    },
+    {
+      label: 'Who Is Your Creator?',
+      prompt: 'Tell me about the creater of ASSF and what Fahadsha does',
+      category: 'lifestyle',
+      badge: 'Creator',
+    },
+    {
+      label: 'Motivate Me Today',
+      prompt: 'I need genuine motivation and a small practical push to keep going today',
+      category: 'lifestyle',
+      badge: 'Motivate',
+    },
+    {
+      label: 'I Feel Happy Today!',
+      prompt: 'I am feeling really happy and excited today!',
+      category: 'lifestyle',
+      badge: 'Happy',
+    },
+    {
+      label: 'Sad & Stressed Support',
+      prompt: 'I feel sad and overwhelmed right now—talk with me calmly and help me reset',
+      category: 'lifestyle',
+      badge: 'Care',
+    },
     {
       label: 'Daily Routine & Energy Coach',
       prompt: 'Design a practical, realistic daily routine for high energy, better sleep, and calm focus alongside my work',
       category: 'lifestyle',
       badge: 'Lifestyle',
-    },
-    {
-      label: 'Healthy Meals & Fitness Plan',
-      prompt: 'Help me build a tasty, realistic high-protein weekly meal and home fitness plan on a normal budget',
-      category: 'lifestyle',
-      badge: 'Wellness',
-    },
-    {
-      label: 'Global Travel & Culture Guide',
-      prompt: 'Plan an unforgettable 5-day cultural and food itinerary in Kyoto and Tokyo with local etiquette tips',
-      category: 'lifestyle',
-      badge: 'World Travel',
-    },
-    {
-      label: 'Calm Stress & Advice Chat',
-      prompt: 'I feel overwhelmed balancing work and life today—give me thoughtful, encouraging practical advice',
-      category: 'lifestyle',
-      badge: 'Companion',
     },
     // Build Anything (Stores, Websites, Apps, Reports, Posters, Diagrams)
     {
@@ -1399,8 +1498,51 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           )}
         </div>
 
-        {/* Solver Speed/Depth Mode, Voice Reply & Clear Controls */}
+        {/* Solver Speed/Depth Mode, About Me Memory, New Project, Voice & Clear Controls */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {onRequestNewProject && (
+            <button
+              type="button"
+              onClick={() => {
+                sound.playFlashTick();
+                onRequestNewProject();
+              }}
+              className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 bg-cyan-400 hover:bg-cyan-300 text-slate-950 transition-colors"
+              title="Start a brand-new AI chat project"
+            >
+              <SquarePen className="w-3.5 h-3.5" />
+              <span>New Project</span>
+            </button>
+          )}
+
+          {onRequestNewTab && (
+            <button
+              type="button"
+              onClick={() => {
+                sound.playFlashTick();
+                onRequestNewTab();
+              }}
+              className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 bg-slate-950 border border-slate-700 hover:border-cyan-400 text-slate-200 transition-colors"
+              title="Add a new Chat or Video Editor tab"
+            >
+              <FolderPlus className="w-3.5 h-3.5 text-cyan-400" />
+              <span>New Tab</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              sound.playFlashTick();
+              setIsMemoryModalOpen(true);
+            }}
+            className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 border bg-slate-950 border-violet-500/50 hover:border-violet-400 text-violet-200 transition-colors"
+            title="View & edit what ASSF knows about you (Gmail-synced when signed in)"
+          >
+            <UserCircle2 className="w-3.5 h-3.5 text-violet-400" />
+            <span>{userMemory?.nickname || userMemory?.displayName || 'About Me'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -1484,12 +1626,149 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
               ]);
             }}
             className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-950 rounded-lg border border-slate-800 transition-colors"
-            title="Clear Active Sub-AI Conversation"
+            title="Clear Active Conversation"
           >
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
       </div>
+
+      {/* About Me / Personal Memory Drawer Modal */}
+      {isMemoryModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-violet-500/40 rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl text-xs">
+            <div className="bg-slate-950 px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <UserCircle2 className="w-4 h-4 text-violet-400" />
+                <span className="font-bold text-white text-sm">ASSF Personal Profile &amp; Memory</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMemoryModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1 rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold text-white">
+                    {authUser ? 'Synced to Gmail Account' : 'Guest Local Memory'}
+                  </div>
+                  <div className="text-[11px] text-slate-400 truncate">
+                    {authUser
+                      ? `${authUser.email || authUser.displayName} (Saved automatically across devices)`
+                      : 'Sign in with Gmail to save your profile across browsers'}
+                  </div>
+                </div>
+                {!authUser && onSignInGmail && (
+                  <button
+                    type="button"
+                    onClick={onSignInGmail}
+                    disabled={isAuthSigningIn}
+                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-900 font-semibold text-[11px] shrink-0"
+                  >
+                    {isAuthSigningIn ? 'Signing in...' : 'Sign in Gmail'}
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Your Name / Nickname</label>
+                  <input
+                    value={memoryDraft.nickname || ''}
+                    onChange={(e) => setMemoryDraft((d) => ({ ...d, nickname: e.target.value }))}
+                    placeholder="What should ASSF call you?"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-cyan-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Current Mood</label>
+                  <select
+                    value={memoryDraft.recentMood || 'neutral'}
+                    onChange={(e) => setMemoryDraft((d) => ({ ...d, recentMood: e.target.value as UserMood }))}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-cyan-400"
+                  >
+                    <option value="neutral">Balanced / Calm</option>
+                    <option value="happy">Happy / Excited</option>
+                    <option value="motivated">Focused / Motivated</option>
+                    <option value="sad">Sad / Low</option>
+                    <option value="stressed">Stressed / Overwhelmed</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Role / Study / Work</label>
+                <input
+                  value={memoryDraft.roleOrWork || ''}
+                  onChange={(e) => setMemoryDraft((d) => ({ ...d, roleOrWork: e.target.value }))}
+                  placeholder="e.g., B.Tech student, Software Engineer, Founder"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Main Goal Right Now</label>
+                <input
+                  value={memoryDraft.mainGoal || ''}
+                  onChange={(e) => setMemoryDraft((d) => ({ ...d, mainGoal: e.target.value }))}
+                  placeholder="e.g., Launch my startup, pass exams, build fitness habit"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Interests &amp; Personal Notes</label>
+                <input
+                  value={memoryDraft.interests || ''}
+                  onChange={(e) => setMemoryDraft((d) => ({ ...d, interests: e.target.value }))}
+                  placeholder="e.g., Robotics, AI filmmaking, cricket, lo-fi music"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMemoryModalOpen(false);
+                    handleSend('What do you know about me? Help get to know me.');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 hover:border-cyan-400 text-cyan-300 font-medium"
+                >
+                  Ask ASSF &quot;Know Me&quot;
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsMemoryModalOpen(false)}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateUserMemory?.({ ...memoryDraft, updatedAt: new Date().toISOString() }, ['Profile Updated']);
+                      setIsMemoryModalOpen(false);
+                      sound.playOtaSuccess();
+                      setFlashSyncToast('Saved your personal ASSF memory profile');
+                      setTimeout(() => setFlashSyncToast(null), 2600);
+                    }}
+                    className="px-4 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold"
+                  >
+                    Save Profile
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Auto-Bake Notification Toast */}
       {flashSyncToast && (
@@ -1498,7 +1777,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
             <Zap className="w-4 h-4 text-emerald-400" />
             <span>{flashSyncToast}</span>
           </div>
-          <span className="text-[10px] text-emerald-400 uppercase font-bold">OTA Flash Updated</span>
+          <span className="text-[10px] text-emerald-400 uppercase font-bold">Memory Synced</span>
         </div>
       )}
 
@@ -1804,7 +2083,12 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                   />
                 )}
 
-                {msg.builtPhoto && <InlinePhotoCard photo={msg.builtPhoto} />}
+                {msg.builtPhoto && (
+                  <InlinePhotoCard
+                    photo={msg.builtPhoto}
+                    onAnimateToVideo={onOpenInVideoStudio}
+                  />
+                )}
 
                 {msg.builtReport && (
                   <InlineReportCard

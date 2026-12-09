@@ -30,6 +30,17 @@ const SECTION_GUIDE_COPY: Record<
       'Toggle Voice Reply ON to hear spoken answers',
     ],
   },
+  video: {
+    chapterId: 'studio',
+    title: 'ASSF AI Video Studio & Editor',
+    plainSummary:
+      'Upload your own video clips, photos, or text prompts and let ASSF AI edit scenes, pacing, color grades, subtitles, music, and export .WebM.',
+    quickSteps: [
+      'Click Upload Video or Generate Film in AI Copilot',
+      'Ask AI Edit Assistant to restyle cuts, grades, or captions',
+      'Export 1080p .WebM or save directly to Gallery',
+    ],
+  },
   studio: {
     chapterId: 'studio',
     title: 'Creator, Business Analytics & App Builder Studio',

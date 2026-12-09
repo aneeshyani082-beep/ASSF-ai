@@ -1,0 +1,78 @@
+{
+  "entities": {
+    "UserMemory": {
+      "title": "UserMemory",
+      "description": "Private personalized profile and memory preferences stored for an authenticated user so ASSF knows their name, focus, goals, interests, and mood across sessions.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Gmail / Google account email",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Google account display name",
+          "maxLength": 100
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Preferred name the user wants ASSF to call them",
+          "maxLength": 60
+        },
+        "roleOrWork": {
+          "type": "string",
+          "description": "User role, field of study, or profession",
+          "maxLength": 120
+        },
+        "mainGoal": {
+          "type": "string",
+          "description": "Current personal or technical goal",
+          "maxLength": 200
+        },
+        "interests": {
+          "type": "string",
+          "description": "User hobbies, topics, and interests",
+          "maxLength": 200
+        },
+        "recentMood": {
+          "type": "string",
+          "enum": ["neutral", "happy", "sad", "stressed", "motivated"],
+          "description": "Most recent emotional state shared by the user",
+          "maxLength": 24
+        },
+        "notes": {
+          "type": "string",
+          "description": "Short personal context notes saved by user",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-update timestamp"
+        }
+      },
+      "required": ["uid", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/memory": {
+      "schema": {
+        "$ref": "#/entities/UserMemory"
+      },
+      "description": "Private user memory document strictly accessible only by the authenticated owner matching userId."
+    }
+  }
+}

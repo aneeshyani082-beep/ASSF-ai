@@ -5,6 +5,10 @@ import {
   formatOfflineCheatCodeResponse,
   parseCheatCodeInput,
 } from '../utils/cheatCodes';
+import {
+  buildAccurateCompanionResponse,
+  type UserProfileMemory,
+} from '../utils/userMemory';
 
 // Factory knowledge bank (v1.0.0) pre-flashed into chip ROM for ASSF
 const FACTORY_KNOWLEDGE: KnowledgeItem[] = [
@@ -1743,13 +1747,23 @@ private:
   }
 
   // General Offline Direct Answer Solver
-  private solveOfflineGeneralDoubt(cleanQuery: string): string {
+  private solveOfflineGeneralDoubt(
+    cleanQuery: string,
+    userMemory?: UserProfileMemory,
+    cheatCodeMode: AssfCheatCodeMode = 'default'
+  ): string {
     const chip = this.targetChip;
 
     // 1. Exact arithmetic / scientific math first (direct numerical answer)
     const mathEval = this.evaluateExactMath(cleanQuery);
     if (mathEval) {
       return `${mathEval.result}`;
+    }
+
+    // 1b. Creator/creater attribution, user memory profile, happy/sad/motivating companion responses
+    const companionHit = buildAccurateCompanionResponse(cleanQuery, userMemory, cheatCodeMode);
+    if (companionHit) {
+      return companionHit.text;
     }
 
     // 2. Direct built-in scientific & everyday facts (concise, accurate, zero fluff)
@@ -1770,14 +1784,6 @@ private:
       { keys: ['http 404', '404 error'], answer: 'HTTP 404 means "Not Found" — the server is reachable, but the requested URL or resource does not exist.' },
       { keys: ['http 500', '500 error'], answer: 'HTTP 500 means "Internal Server Error" — an unexpected failure occurred on the server while processing the request.' },
       { keys: ['photosynthesis'], answer: 'Photosynthesis converts CO₂ + H₂O + sunlight into glucose (C₆H₁₂O₆) and oxygen (6O₂) inside plant chloroplasts.' },
-      {
-        keys: ['who is the creator', 'about the creator', 'tell about creator', 'who is fahadsha', 'who is fahad sha', 'what does the creator'],
-        answer: 'Fahadsha — the creator of ASSF and founder of ASSF Technology — is an entrepreneur working on different up-growing, futuristic modes of system development, spanning autonomous edge AI, self-updating silicon architectures, and next-generation multimodal computing.',
-      },
-      {
-        keys: ['who created', 'who made', 'who built', 'who developed', 'who owns', 'created by', 'made by', 'your creator', 'your founder', 'powered by', 'about creation', 'about the creation'],
-        answer: 'ASSF was created by Fahadsha and ASSF Technology, powered by Gemini Argon. Fahadsha is an entrepreneur working on different up-growing, futuristic modes of system development.',
-      },
     ];
 
     for (const fact of quickFacts) {
@@ -1845,17 +1851,16 @@ private:
 2. Power Filtering: Place a 100 nF ceramic capacitor close to VDD plus a 10 µF bulk capacitor to prevent brownouts during wireless bursts.`;
     }
 
-    // 5b. Conversational greetings & empathetic human interaction (offline-ready)
+    // 5b. Conversational greetings & warm human check-in (offline-ready)
     if (/^(hi|hello|hey|namaste|vanakkam|hola|bonjour|salaam|good\s*(morning|afternoon|evening)|how are you|what'?s up)\b/i.test(cleanQuery)) {
-      return `Hello! I'm doing great and ready to help with anything—from tech, coding, engineering, and world facts to daily lifestyle, meals, fitness, travel, or just talking through your day. What's on your mind right now?`;
-    }
-
-    if (/\b(sad|stressed|lonely|worried|demotivated|exhausted|bad day|feeling down|confused about life)\b/i.test(cleanQuery)) {
-      return `I hear you—feeling drained or overwhelmed happens to everyone, and it's okay to pause and breathe. If you want, tell me what's weighing on you most right now, or we can break it down into one tiny, calm step for today (hydration, a 10-minute walk, or sorting one priority at a time).`;
+      const displayName = userMemory?.nickname || userMemory?.displayName;
+      const greetPrefix = displayName ? `Hello ${displayName}!` : 'Hello!';
+      const goalHint = userMemory?.mainGoal ? ` Ready to make progress on "${userMemory.mainGoal}", or` : '';
+      return `${greetPrefix} I'm doing great and glad to talk with you.${goalHint} tell me what's on your mind today—whether you want to talk about life, create an AI photo or video, edit clips, or solve an engineering challenge.`;
     }
 
     // 6. Concise fallback with helpful conversational guidance
-    return `I'm ready to explore "${cleanQuery.slice(0, 60)}" deeply with you. In Air-Gapped Offline mode I cover STEM math, engineering, coding, daily wellness, productivity, and core world knowledge; switch to Gateway Connected mode (top bar) anytime for real-time 2026 web search, full open-ended world/lifestyle conversation, or custom HD visual synthesis.`;
+    return `I'm ready to explore "${cleanQuery.slice(0, 60)}" deeply with you. In Air-Gapped Offline mode I cover STEM math, engineering, coding, emotional support, user memory, and core world knowledge; switch to Gateway Connected mode (top bar) anytime for real-time 2026 web search or open-ended conversation.`;
   }
 
   private evaluateExactMath(query: string): { expression: string; result: number } | null {
@@ -1916,6 +1921,7 @@ private:
       memberName?: string;
       languageLabel?: string;
       cheatCodeMode?: AssfCheatCodeMode;
+      userMemory?: UserProfileMemory;
     }
   ): { responseText: string; telemetry: InferenceTelemetry } {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -2005,7 +2011,7 @@ private:
           triggeredAction = bestMatch.actionCode || 'KNOWLEDGE_MATCH';
           confidence = Math.min(99.4, 78 + highestScore * 1.4);
         } else {
-          const directFact = this.solveOfflineGeneralDoubt(cleanQuery);
+          const directFact = this.solveOfflineGeneralDoubt(cleanQuery, _options?.userMemory, activeMode);
           const isFallbackTip = directFact.startsWith('This open-ended question requires Gateway Connected mode');
           if (bestMatch && highestScore >= 8 && isFallbackTip) {
             let template = bestMatch.responseTemplate;

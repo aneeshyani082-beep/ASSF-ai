@@ -223,6 +223,7 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
   const [isApplyingAiEdit, setIsApplyingAiEdit] = useState<boolean>(false);
   const [isExtending, setIsExtending] = useState<boolean>(false);
   const [isRecordingMic, setIsRecordingMic] = useState<boolean>(false);
+  const [isImportingVideo, setIsImportingVideo] = useState<boolean>(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const timelineRulerRef = useRef<HTMLDivElement>(null);
@@ -230,6 +231,7 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
   const scenePhotoInputRef = useRef<HTMLInputElement>(null);
   const projectJsonInputRef = useRef<HTMLInputElement>(null);
   const sourceRefPhotoInputRef = useRef<HTMLInputElement>(null);
+  const videoFileInputRef = useRef<HTMLInputElement>(null);
 
   const playheadRef = useRef<number>(0);
   const lastSpokenSceneRef = useRef<number>(-1);
@@ -713,6 +715,136 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
     e.target.value = '';
   };
 
+  const handleUserVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsPlaying(false);
+    setIsImportingVideo(true);
+    sound.playFlashTick();
+    showToast(`Importing video "${file.name}" for ASSF AI editing...`);
+
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const videoEl = document.createElement('video');
+      videoEl.muted = true;
+      videoEl.playsInline = true;
+      videoEl.preload = 'auto';
+      videoEl.src = objectUrl;
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Video metadata timeout')), 12000);
+        videoEl.onloadeddata = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        videoEl.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error('Unsupported video codec'));
+        };
+      });
+
+      const rawDuration = Number.isFinite(videoEl.duration) && videoEl.duration > 0.4 ? videoEl.duration : 8;
+      const vw = videoEl.videoWidth || 1280;
+      const vh = videoEl.videoHeight || 720;
+      const detectedAspect: VideoAspectRatio =
+        vh > vw * 1.15 ? '9:16' : Math.abs(vw - vh) < vw * 0.12 ? '1:1' : '16:9';
+
+      const outW = detectedAspect === '9:16' ? 720 : detectedAspect === '1:1' ? 720 : 1024;
+      const outH = detectedAspect === '9:16' ? 1280 : detectedAspect === '1:1' ? 720 : 576;
+      const sampleCanvas = document.createElement('canvas');
+      sampleCanvas.width = outW;
+      sampleCanvas.height = outH;
+      const sCtx = sampleCanvas.getContext('2d');
+
+      const fractions = rawDuration >= 5 ? [0.08, 0.34, 0.62, 0.88] : [0.15, 0.72];
+      const frames: string[] = [];
+
+      for (const frac of fractions) {
+        const seekSec = Math.max(0.05, Math.min(rawDuration - 0.05, rawDuration * frac));
+        await new Promise<void>((resolve) => {
+          const fallbackTimer = setTimeout(() => resolve(), 2200);
+          videoEl.onseeked = () => {
+            clearTimeout(fallbackTimer);
+            resolve();
+          };
+          try {
+            videoEl.currentTime = seekSec;
+          } catch {
+            clearTimeout(fallbackTimer);
+            resolve();
+          }
+        });
+        if (sCtx) {
+          sCtx.clearRect(0, 0, outW, outH);
+          sCtx.drawImage(videoEl, 0, 0, outW, outH);
+          frames.push(sampleCanvas.toDataURL('image/jpeg', 0.88));
+        }
+      }
+
+      if (frames.length === 0) {
+        throw new Error('Could not extract editable frames from video');
+      }
+
+      const cleanTitle = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Uploaded Video Edit';
+      const clipDuration = Number(Math.max(3, Math.min(8, rawDuration / frames.length)).toFixed(1));
+      const palettes: VideoPalette[] = ['cyan', 'amber', 'emerald', 'violet'];
+      const cams: VideoCameraMotion[] = ['ken-burns', 'zoom-in', 'pan-right', 'zoom-out'];
+      const labels = ['Opening Cut', 'Main Action', 'Key Moment', 'Closing Cut'];
+
+      const importedScenes: VideoScene[] = frames.map((imgUrl, idx) => ({
+        title: `Clip 0${idx + 1} · ${labels[idx % labels.length]}`,
+        headline: idx === 0 ? cleanTitle.slice(0, 42) : labels[idx % labels.length],
+        caption: `Edited with ASSF AI · Cut ${idx + 1} of ${frames.length}`,
+        metricBadge: `${clipDuration}S CUT`,
+        voiceover:
+          idx === 0
+            ? `Now playing ${cleanTitle}, enhanced with ASSF AI editing.`
+            : `Scene ${idx + 1} transition cut.`,
+        subtitle: idx === 0 ? cleanTitle.slice(0, 64) : '',
+        durationSec: clipDuration,
+        palette: palettes[idx % palettes.length],
+        visualStyle: 'aurora',
+        cameraMotion: cams[idx % cams.length],
+        motionIntensity: 0.9,
+        animatedSubject: 'none',
+        weatherFx: 'none',
+        timeOfDay: 'auto',
+        parallaxDepth: 1.05,
+        transition: idx === 0 ? 'dissolve' : 'slide-left',
+        transitionSec: 0.45,
+        mediaImage: imgUrl,
+      }));
+
+      const nextProject: BuiltVideoProject = {
+        ...project,
+        title: `${cleanTitle} (AI Edit)`,
+        aspectRatio: detectedAspect,
+        hudMode: 'clean',
+        colorGrade: 'natural',
+        sourceImage: frames[0],
+        scenes: importedScenes,
+      };
+
+      await preloadVideoProjectAssets(nextProject);
+      commitProject(nextProject, true);
+      setSelectedSceneIdx(0);
+      playheadRef.current = 0;
+      setPlayheadSec(0);
+      setInspectorTab('copilot');
+      sound.playOtaSuccess();
+      showToast(`Imported "${file.name}" into ${importedScenes.length} editable AI clips`);
+      onLogActivity?.(`Imported video "${file.name}" into ASSF AI Video Editor`, 'engineering');
+    } catch (err) {
+      console.warn('Video import notice:', err);
+      showToast('Could not read video frames—try an MP4/WebM clip or upload a photo');
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+      setIsImportingVideo(false);
+    }
+  };
+
   const handleCustomMusicUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1058,6 +1190,7 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
       {/* Hidden File Inputs */}
       <input ref={scenePhotoInputRef} type="file" accept="image/*" onChange={handleScenePhotoUpload} className="hidden" />
       <input ref={sourceRefPhotoInputRef} type="file" accept="image/*" onChange={handleSourceRefPhotoUpload} className="hidden" />
+      <input ref={videoFileInputRef} type="file" accept="video/*,.mp4,.webm,.mov" onChange={handleUserVideoUpload} className="hidden" />
       <input ref={customMusicInputRef} type="file" accept="audio/*" onChange={handleCustomMusicUpload} className="hidden" />
       <input ref={projectJsonInputRef} type="file" accept=".json,.assf.json" onChange={handleLoadProjectFile} className="hidden" />
 
@@ -1152,6 +1285,17 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
           >
             <Save className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">Save</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => videoFileInputRef.current?.click()}
+            disabled={isImportingVideo}
+            className="px-2.5 py-1.5 rounded-lg bg-violet-950/60 border border-violet-500/50 hover:border-violet-400 text-violet-200 text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            title="Upload your own video (.mp4 / .webm / .mov) to edit with ASSF AI"
+          >
+            <Upload className="w-3.5 h-3.5 text-violet-300" />
+            <span>{isImportingVideo ? 'Importing...' : 'Upload Video'}</span>
           </button>
 
           <button
@@ -2037,6 +2181,24 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
             {/* TAB 4: AI VIDEO COPILOT */}
             {inspectorTab === 'copilot' && (
               <div className="space-y-4">
+                <div className="p-3 rounded-lg bg-violet-950/25 border border-violet-500/35 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-violet-200">Edit Your Own Video or Photo</div>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      Upload any video (.mp4 / .webm) or photo, then let ASSF AI restyle it below.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => videoFileInputRef.current?.click()}
+                    disabled={isImportingVideo}
+                    className="px-3 py-1.5 rounded-lg bg-violet-500 hover:bg-violet-400 text-white text-[11px] font-semibold flex items-center gap-1.5 shrink-0"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{isImportingVideo ? 'Importing...' : 'Upload Video'}</span>
+                  </button>
+                </div>
+
                 <div className="space-y-2">
                   <div className="font-semibold text-white">AI Edit Assistant</div>
                   <p className="text-[11px] text-slate-400">

@@ -298,6 +298,7 @@ export interface BuiltVisualSvgData {
 
 export type PhotoAspect = '16:9' | '4:3' | '1:1' | '9:16';
 export type PhotoLighting = 'golden-hour' | 'studio-rim' | 'neon-night' | 'overcast-soft' | 'cosmic-glow';
+export type PhotoStyleGrade = 'cinema-35mm' | 'vivid-hdr' | 'noir-bw' | 'warm-analog' | 'cyber-neon';
 export type PhotoTheme =
   | 'nature'
   | 'space'
@@ -318,6 +319,8 @@ export interface BuiltPhotoProject {
   theme: PhotoTheme;
   cameraLens: string;
   paletteColors: [string, string, string, string];
+  styleGrade?: PhotoStyleGrade;
+  seed?: number;
   sceneArtworkSvg?: string;
   sourceImage?: string;
 }

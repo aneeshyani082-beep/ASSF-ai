@@ -22,7 +22,7 @@ import {
   parseOfflineGadgetCommands,
 } from './services/familyAndGadgetDefaults';
 import { sound } from './services/soundEffects';
-import { Header, MainTab } from './components/Header';
+import { Header, MainTab, type AuthUserSummary } from './components/Header';
 import { TelemetryRibbon } from './components/TelemetryRibbon';
 import { ChipPinoutSimulator } from './components/ChipPinoutSimulator';
 import { OfflineAiConsole } from './components/OfflineAiConsole';
@@ -38,7 +38,33 @@ import { GuiderVideoStudio } from './components/GuiderVideoStudio';
 import { SectionGuideBanner } from './components/SectionGuideBanner';
 import { CreatorBusinessStudio, StudioTab } from './components/CreatorBusinessStudio';
 import { LiveWorldTechBar } from './components/LiveWorldTechBar';
-import { WifiOff, Cpu, RefreshCw, Download, Compass, Film } from 'lucide-react';
+import { VideoEditorPro } from './components/VideoEditorPro';
+import { LeftWorkspaceRail, type WorkspaceTabItem } from './components/LeftWorkspaceRail';
+import {
+  subscribeAuthState,
+  signInWithGmail,
+  signOutAccount,
+  loadCloudUserMemory,
+  saveCloudUserMemory,
+} from './firebase';
+import {
+  loadLocalUserMemory,
+  saveLocalUserMemory,
+  type UserProfileMemory,
+} from './utils/userMemory';
+import {
+  WifiOff,
+  Cpu,
+  RefreshCw,
+  Download,
+  Compass,
+  Film,
+  Plus,
+  X,
+  MessageSquare,
+  Clapperboard,
+  SquarePen,
+} from 'lucide-react';
 
 const STORAGE_KEYS = {
   familyName: 'assf_family_name_v1',
@@ -47,7 +73,17 @@ const STORAGE_KEYS = {
   gadgets: 'assf_ai_gadgets_v1',
   evolvedRules: 'assf_evolved_rules_v1',
   firmwareVersion: 'assf_firmware_version_v1',
+  workspaceTabs: 'assf_workspace_tabs_v1',
 };
+
+const DEFAULT_WORKSPACE_TABS: WorkspaceTabItem[] = [
+  {
+    id: 'default',
+    title: 'Main AI Chat',
+    kind: 'chat',
+    createdAt: 'Default',
+  },
+];
 
 interface PersistedEvolvedRule {
   trigger: string;
@@ -98,6 +134,23 @@ export default function App() {
   const [incomingBuilderApp, setIncomingBuilderApp] = useState<BuiltAppPreview | null>(null);
   const [incomingVideoProject, setIncomingVideoProject] = useState<BuiltVideoProject | null>(null);
   const [incomingStudioTask, setIncomingStudioTask] = useState<{ tab: StudioTab; prompt: string } | null>(null);
+
+  // Left Workspace Icon Rail + Multi-Tab / New Project State
+  const [isLeftRailExpanded, setIsLeftRailExpanded] = useState<boolean>(false);
+  const [workspaceTabs, setWorkspaceTabs] = useState<WorkspaceTabItem[]>(() => {
+    const loaded = loadStoredJson<WorkspaceTabItem[]>(STORAGE_KEYS.workspaceTabs, DEFAULT_WORKSPACE_TABS);
+    return Array.isArray(loaded) && loaded.length > 0 ? loaded : DEFAULT_WORKSPACE_TABS;
+  });
+  const [activeWorkspaceTabId, setActiveWorkspaceTabId] = useState<string>(() => workspaceTabs[0]?.id || 'default');
+  const [isNewTabModalOpen, setIsNewTabModalOpen] = useState<boolean>(false);
+  const [newTabTitleInput, setNewTabTitleInput] = useState<string>('');
+  const [newTabKindInput, setNewTabKindInput] = useState<'chat' | 'video'>('chat');
+
+  // Firebase Gmail Auth + Personal Memory State
+  const [authUser, setAuthUser] = useState<AuthUserSummary | null>(null);
+  const [isAuthSigningIn, setIsAuthSigningIn] = useState<boolean>(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [userMemory, setUserMemory] = useState<UserProfileMemory>({});
 
   // Persistent Continuous Advanced AI Self-Evolution & Live 60s World/Tech State
   const [evolvedRules, setEvolvedRules] = useState<PersistedEvolvedRule[]>(() =>
@@ -167,17 +220,193 @@ export default function App() {
     return Array.isArray(loaded) && loaded.length > 0 ? loaded : DEFAULT_AI_GADGETS;
   });
 
-  // Persist Family & Gadget states
+  // Persist Family, Gadget & Workspace Tab states
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.familyName, JSON.stringify(familyName));
       localStorage.setItem(STORAGE_KEYS.members, JSON.stringify(members));
       localStorage.setItem(STORAGE_KEYS.activeMemberId, JSON.stringify(activeMemberId));
       localStorage.setItem(STORAGE_KEYS.gadgets, JSON.stringify(gadgets));
+      localStorage.setItem(STORAGE_KEYS.workspaceTabs, JSON.stringify(workspaceTabs));
     } catch {
       // Ignore storage quota errors
     }
-  }, [familyName, members, activeMemberId, gadgets]);
+  }, [familyName, members, activeMemberId, gadgets, workspaceTabs]);
+
+  // Load local member profile memory whenever activeMemberId changes
+  useEffect(() => {
+    const localMem = loadLocalUserMemory(activeMemberId);
+    setUserMemory((prev) => ({
+      ...localMem,
+      ...(authUser?.email ? { email: authUser.email } : {}),
+      ...(authUser?.displayName && !localMem.displayName ? { displayName: authUser.displayName } : {}),
+      ...(prev.nickname && !localMem.nickname ? { nickname: prev.nickname } : {}),
+    }));
+  }, [activeMemberId, authUser?.email, authUser?.displayName]);
+
+  // Subscribe to Firebase Gmail Auth & hydrate personal Firestore memory on login
+  useEffect(() => {
+    const unsub = subscribeAuthState(async (user) => {
+      if (!user) {
+        setAuthUser(null);
+        return;
+      }
+      const summary: AuthUserSummary = {
+        uid: user.uid,
+        email: user.email,
+        displayName: user.displayName,
+        photoURL: user.photoURL,
+      };
+      setAuthUser(summary);
+
+      const localBase = loadLocalUserMemory(activeMemberId);
+      try {
+        const cloud = await loadCloudUserMemory(user.uid);
+        const merged: UserProfileMemory = {
+          ...localBase,
+          ...(cloud || {}),
+          email: user.email || cloud?.email || localBase.email,
+          displayName: user.displayName || cloud?.displayName || localBase.displayName,
+        };
+        setUserMemory(merged);
+        saveLocalUserMemory(activeMemberId, merged);
+        if (!cloud) {
+          saveCloudUserMemory(user.uid, {
+            ...merged,
+            email: user.email || undefined,
+            displayName: user.displayName || undefined,
+          }).catch(() => {});
+        }
+      } catch {
+        const mergedLocal: UserProfileMemory = {
+          ...localBase,
+          email: user.email || localBase.email,
+          displayName: user.displayName || localBase.displayName,
+        };
+        setUserMemory(mergedLocal);
+      }
+    });
+    return () => unsub();
+  }, [activeMemberId]);
+
+  const handleSignInGmail = useCallback(async () => {
+    if (isAuthSigningIn) return;
+    setIsAuthSigningIn(true);
+    setAuthNotice(null);
+    try {
+      const user = await signInWithGmail();
+      sound.playOtaSuccess();
+      setAuthNotice(`Signed in with Gmail: ${user.email || user.displayName || 'Account connected'}`);
+      setTimeout(() => setAuthNotice(null), 3500);
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code.includes('popup-closed-by-user') || code.includes('cancelled-popup-request')) {
+        setAuthNotice('Gmail sign-in cancelled. You can continue using ASSF anytime.');
+      } else {
+        setAuthNotice('Could not open Gmail sign-in popup—check browser popup permissions and retry.');
+      }
+      setTimeout(() => setAuthNotice(null), 4000);
+    } finally {
+      setIsAuthSigningIn(false);
+    }
+  }, [isAuthSigningIn]);
+
+  const handleSignOutGmail = useCallback(async () => {
+    try {
+      await signOutAccount();
+      setAuthUser(null);
+      setAuthNotice('Signed out of Gmail account.');
+      setTimeout(() => setAuthNotice(null), 2600);
+    } catch {
+      // Ignore sign-out errors
+    }
+  }, []);
+
+  const handleUpdateUserMemory = useCallback(
+    (next: UserProfileMemory) => {
+      const enriched: UserProfileMemory = {
+        ...next,
+        ...(authUser?.email ? { email: authUser.email } : {}),
+        ...(authUser?.displayName && !next.displayName ? { displayName: authUser.displayName } : {}),
+      };
+      setUserMemory(enriched);
+      saveLocalUserMemory(activeMemberId, enriched);
+      if (authUser?.uid) {
+        saveCloudUserMemory(authUser.uid, {
+          email: enriched.email,
+          displayName: enriched.displayName,
+          nickname: enriched.nickname,
+          roleOrWork: enriched.roleOrWork,
+          mainGoal: enriched.mainGoal,
+          interests: enriched.interests,
+          recentMood: enriched.recentMood || 'neutral',
+          notes: enriched.notes,
+        }).catch(() => {});
+      }
+    },
+    [activeMemberId, authUser?.uid, authUser?.email, authUser?.displayName]
+  );
+
+  const handleCreateNewProject = useCallback(() => {
+    const nextNum = workspaceTabs.filter((t) => t.kind === 'chat').length + 1;
+    const newTab: WorkspaceTabItem = {
+      id: `proj-${Date.now()}`,
+      title: `Project ${nextNum}`,
+      kind: 'chat',
+      createdAt: new Date().toLocaleTimeString(),
+    };
+    setWorkspaceTabs((prev) => [...prev, newTab]);
+    setActiveWorkspaceTabId(newTab.id);
+    setActiveTab('console');
+    sound.playFlashTick();
+  }, [workspaceTabs]);
+
+  const handleCreateCustomTab = useCallback(
+    (title: string, kind: 'chat' | 'video') => {
+      const count = workspaceTabs.filter((t) => t.kind === kind).length + 1;
+      const cleanTitle =
+        title.trim() || (kind === 'video' ? `Video Edit ${count}` : `Chat Tab ${count}`);
+      const newTab: WorkspaceTabItem = {
+        id: `tab-${Date.now()}`,
+        title: cleanTitle,
+        kind,
+        createdAt: new Date().toLocaleTimeString(),
+      };
+      setWorkspaceTabs((prev) => [...prev, newTab]);
+      setActiveWorkspaceTabId(newTab.id);
+      setActiveTab(kind === 'video' ? 'video' : 'console');
+      setIsNewTabModalOpen(false);
+      setNewTabTitleInput('');
+      sound.playOtaSuccess();
+    },
+    [workspaceTabs]
+  );
+
+  const handleSelectWorkspaceTab = useCallback((tab: WorkspaceTabItem) => {
+    setActiveWorkspaceTabId(tab.id);
+    setActiveTab(tab.kind === 'video' ? 'video' : 'console');
+    sound.playFlashTick();
+  }, []);
+
+  const handleCloseWorkspaceTab = useCallback(
+    (id: string) => {
+      setWorkspaceTabs((prev) => {
+        if (prev.length <= 1) return prev;
+        const next = prev.filter((t) => t.id !== id);
+        if (activeWorkspaceTabId === id && next.length > 0) {
+          setActiveWorkspaceTabId(next[0].id);
+          setActiveTab(next[0].kind === 'video' ? 'video' : 'console');
+        }
+        return next;
+      });
+    },
+    [activeWorkspaceTabId]
+  );
+
+  const activeWorkspaceTab = useMemo(
+    () => workspaceTabs.find((t) => t.id === activeWorkspaceTabId) || workspaceTabs[0],
+    [workspaceTabs, activeWorkspaceTabId]
+  );
 
   useEffect(() => {
     if (!isInferencing) {
@@ -292,13 +521,13 @@ export default function App() {
     [engine, isAirGapped, persistEvolvedRules]
   );
 
-  // Run initial live world & tech sync + automatic every-60-seconds update loop
+  // Run initial live world & tech sync (uses server cache) + lightweight 10-minute background refresh
   useEffect(() => {
     if (isAirGapped) return;
     syncLiveWorldTechPulse(false);
     const syncTimer = setInterval(() => {
-      syncLiveWorldTechPulse(true);
-    }, 60_000);
+      syncLiveWorldTechPulse(false);
+    }, 600_000);
     const countdownTimer = setInterval(() => {
       setNextPulseSec((s) => (s <= 1 ? 60 : s - 1));
     }, 1000);
@@ -308,12 +537,12 @@ export default function App() {
     };
   }, [isAirGapped, syncLiveWorldTechPulse]);
 
-  // Continuous Every-1-Second New Version Evolution Loop
+  // Lightweight Every-15-Second Firmware Micro-Evolution Loop (avoids 1Hz root re-render & network overhead)
   useEffect(() => {
     if (isAirGapped || !autoSecondUpdateEnabled) return;
     let active = true;
 
-    const runSecondTick = async () => {
+    const runEvolutionTick = async () => {
       let nextVer = `v4.2.${Math.floor(Date.now() / 1000) % 100000}`;
       try {
         const res = await fetch('/api/assf/version-tick');
@@ -349,7 +578,7 @@ export default function App() {
       }
     };
 
-    const tickTimer = setInterval(runSecondTick, 1000);
+    const tickTimer = setInterval(runEvolutionTick, 15_000);
     return () => {
       active = false;
       clearInterval(tickTimer);
@@ -528,6 +757,7 @@ export default function App() {
 
   const mobileTabs: { id: MainTab; label: string }[] = [
     { id: 'console', label: 'AI Console' },
+    { id: 'video', label: 'Video Editor' },
     { id: 'studio', label: 'Creator & Biz' },
     { id: 'family', label: 'Family' },
     { id: 'gadgets', label: 'Gadgets' },
@@ -549,12 +779,33 @@ export default function App() {
         setIsMuted={setIsMuted}
         onDeployClick={() => setIsDeployModalOpen(true)}
         onBrandClick={() => setShowSplash(true)}
+        onToggleLeftSidebar={() => setIsLeftRailExpanded((v) => !v)}
+        authUser={authUser}
+        isAuthSigningIn={isAuthSigningIn}
+        onSignInGmail={handleSignInGmail}
+        onSignOut={handleSignOutGmail}
         chipName={selectedChip.name}
         firmwareVersion={currentVersion}
       />
 
-      {/* Mobile Navigation Bar */}
-      <div className="md:hidden border-b border-slate-800 bg-slate-950 px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
+      {/* Mobile Navigation Bar + Quick New Project / Video / Tab Buttons */}
+      <div className="xl:hidden border-b border-slate-800 bg-slate-950 px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
+        <button
+          type="button"
+          onClick={handleCreateNewProject}
+          className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-cyan-400 text-slate-950 flex items-center gap-1 whitespace-nowrap shrink-0"
+        >
+          <SquarePen className="w-3.5 h-3.5" />
+          <span>New Project</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsNewTabModalOpen(true)}
+          className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-slate-900 border border-slate-700 text-cyan-300 flex items-center gap-1 whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>New Tab</span>
+        </button>
         {mobileTabs.map((t) => (
           <button
             key={t.id}
@@ -587,112 +838,218 @@ export default function App() {
         inferenceBurstId={inferenceBurstId}
       />
 
-      {/* Main Workspace Frame */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-        <SectionGuideBanner
-          activeTab={activeTab}
-          isCollapsed={isBannerCollapsed}
-          onToggleCollapse={() => setIsBannerCollapsed((v) => !v)}
-          onWatchVideo={(chapterId) => {
-            setGuideInitialChapter(chapterId);
-            setIsGuideOpen(true);
-          }}
-          onOpenGuider={() => {
-            setGuideInitialChapter(activeTab);
-            setIsGuideOpen(true);
-          }}
-        />
-
-        {isAirGapped && (
-          <div className="bg-amber-950/20 border border-amber-800/60 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-mono text-amber-300">
-            <div className="flex items-center gap-2.5">
-              <WifiOff className="w-4 h-4 shrink-0 text-amber-400" />
-              <span>
-                <strong>Air-Gapped Silicon Mode:</strong> Running 100% offline on {selectedChip.name} with local math, gadget bus, and flash rules.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsAirGapped(false)}
-              className="text-amber-400 hover:text-amber-200 underline whitespace-nowrap text-[11px]"
+      {/* Open Workspace Tabs Strip (Browser & Normal-AI Project Switcher) */}
+      <div className="border-b border-slate-800/80 bg-slate-950/80 px-3 sm:px-5 py-1.5 flex items-center gap-1.5 overflow-x-auto text-xs">
+        {workspaceTabs.map((tab) => {
+          const isCurrent =
+            tab.id === activeWorkspaceTabId &&
+            ((tab.kind === 'chat' && activeTab === 'console') ||
+              (tab.kind === 'video' && activeTab === 'video'));
+          return (
+            <div
+              key={tab.id}
+              className={`inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-md border transition-colors shrink-0 ${
+                isCurrent
+                  ? 'bg-slate-900 border-cyan-500/60 text-white font-semibold'
+                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+              }`}
             >
-              Connect Gateway (Enable Multilingual Universal Solver + Auto-OTA)
-            </button>
-          </div>
-        )}
+              <button
+                type="button"
+                onClick={() => handleSelectWorkspaceTab(tab)}
+                className="flex items-center gap-1.5 text-xs whitespace-nowrap"
+              >
+                {tab.kind === 'video' ? (
+                  <Clapperboard className="w-3.5 h-3.5 text-violet-400" />
+                ) : (
+                  <MessageSquare className="w-3.5 h-3.5 text-cyan-400" />
+                )}
+                <span>{tab.title}</span>
+              </button>
+              {workspaceTabs.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => handleCloseWorkspaceTab(tab.id)}
+                  className="p-0.5 text-slate-500 hover:text-rose-400 rounded"
+                  aria-label={`Close ${tab.title}`}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setIsNewTabModalOpen(true)}
+          className="px-2.5 py-1 rounded-md border border-dashed border-slate-700 hover:border-cyan-400 text-slate-400 hover:text-cyan-300 flex items-center gap-1 text-xs whitespace-nowrap shrink-0 transition-colors"
+          title="Add a new AI Chat or Video Editor tab"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>New Tab</span>
+        </button>
+      </div>
 
-        <LiveWorldTechBar
-          items={livePulseItems}
-          sources={livePulseSources}
-          lastSyncAt={lastPulseSyncAt}
-          versionTag={pulseVersionTag}
-          liveVersion={currentVersion}
-          autoSecondUpdate={autoSecondUpdateEnabled}
-          onToggleSecondUpdate={() => setAutoSecondUpdateEnabled((v) => !v)}
-          nextSyncSec={nextPulseSec}
-          evolvedCount={evolvedRules.length}
-          isSyncing={isPulseSyncing}
-          isAirGapped={isAirGapped}
-          onSyncNow={() => syncLiveWorldTechPulse(true)}
-          onAskPrompt={openPromptInConsole}
-          onMakeVideo={openPromptInConsole}
-          onBuildReport={(topic) => {
-            setIncomingStudioTask({ tab: 'report', prompt: topic });
-            setActiveTab('studio');
-          }}
+      {/* Left Sidebar Icon Rail + Main Content Frame */}
+      <div className="flex-1 flex min-h-0">
+        <LeftWorkspaceRail
+          isExpanded={isLeftRailExpanded}
+          onToggleExpand={() => setIsLeftRailExpanded((v) => !v)}
+          activeTab={activeTab}
+          onSelectMainTab={(tab) => setActiveTab(tab)}
+          workspaceTabs={workspaceTabs}
+          activeWorkspaceTabId={activeWorkspaceTabId}
+          onSelectWorkspaceTab={handleSelectWorkspaceTab}
+          onCreateNewProject={handleCreateNewProject}
+          onOpenNewTabCreator={() => setIsNewTabModalOpen(true)}
+          onCloseWorkspaceTab={handleCloseWorkspaceTab}
+          authUser={authUser}
+          isAuthSigningIn={isAuthSigningIn}
+          onSignInGmail={handleSignInGmail}
+          onSignOut={handleSignOutGmail}
         />
 
-        {activeTab === 'console' && (
-          <OfflineAiConsole
-            engine={engine}
-            chip={selectedChip}
-            isAirGapped={isAirGapped}
-            currentVersion={currentVersion}
-            familyName={familyName}
-            members={members}
-            activeMember={activeMember}
-            onSelectMember={(id) => handleSelectMember(id, false)}
-            gadgets={gadgets}
-            onApplyGadgetCommands={handleApplyGadgetCommands}
-            onLogFamilyActivity={(summary, cat) => logFamilyActivity(summary, cat)}
-            queuedPrompt={queuedConsolePrompt}
-            onClearQueuedPrompt={() => setQueuedConsolePrompt(null)}
-            onInferenceStart={handleInferenceStart}
-            onInferenceExecuted={handleInferenceExecuted}
-            onOpenInBuilder={(app) => {
-              setIncomingBuilderApp(app);
-              setActiveTab('studio');
-            }}
-            onOpenInVideoStudio={(video) => {
-              setIncomingVideoProject(video);
-              setActiveTab('studio');
-            }}
-            onOpenInStudioTask={(tab, prompt) => {
-              setIncomingStudioTask({ tab, prompt });
-              setActiveTab('studio');
-            }}
-            onAiEvolved={(trigger, response, category, nextPatchVersion) => {
-              setKnowledgeVersion((v) => v + 1);
-              persistEvolvedRules(
-                [{ trigger, response, category: category || 'General' }],
-                nextPatchVersion
-              );
-            }}
-          />
-        )}
+        <main className="flex-1 min-w-0 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+          {authNotice && (
+            <div className="bg-cyan-950/40 border border-cyan-500/40 rounded-xl px-4 py-2.5 flex items-center justify-between text-xs text-cyan-200">
+              <span>{authNotice}</span>
+              <button
+                type="button"
+                onClick={() => setAuthNotice(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
-        {activeTab === 'studio' && (
-          <CreatorBusinessStudio
-            isAirGapped={isAirGapped}
-            onLogActivity={(summary, cat) => logFamilyActivity(summary, cat)}
-            incomingApp={incomingBuilderApp}
-            onClearIncomingApp={() => setIncomingBuilderApp(null)}
-            incomingVideo={incomingVideoProject}
-            onClearIncomingVideo={() => setIncomingVideoProject(null)}
-            incomingStudioTask={incomingStudioTask}
-            onClearIncomingTask={() => setIncomingStudioTask(null)}
+          <SectionGuideBanner
+            activeTab={activeTab}
+            isCollapsed={isBannerCollapsed}
+            onToggleCollapse={() => setIsBannerCollapsed((v) => !v)}
+            onWatchVideo={(chapterId) => {
+              setGuideInitialChapter(chapterId);
+              setIsGuideOpen(true);
+            }}
+            onOpenGuider={() => {
+              setGuideInitialChapter(activeTab);
+              setIsGuideOpen(true);
+            }}
           />
-        )}
+
+          {isAirGapped && (
+            <div className="bg-amber-950/20 border border-amber-800/60 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-mono text-amber-300">
+              <div className="flex items-center gap-2.5">
+                <WifiOff className="w-4 h-4 shrink-0 text-amber-400" />
+                <span>
+                  <strong>Air-Gapped Silicon Mode:</strong> Running 100% offline on {selectedChip.name} with local math, gadget bus, and flash rules.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAirGapped(false)}
+                className="text-amber-400 hover:text-amber-200 underline whitespace-nowrap text-[11px]"
+              >
+                Connect Gateway (Enable Multilingual Universal Solver + Auto-OTA)
+              </button>
+            </div>
+          )}
+
+          <LiveWorldTechBar
+            items={livePulseItems}
+            sources={livePulseSources}
+            lastSyncAt={lastPulseSyncAt}
+            versionTag={pulseVersionTag}
+            liveVersion={currentVersion}
+            autoSecondUpdate={autoSecondUpdateEnabled}
+            onToggleSecondUpdate={() => setAutoSecondUpdateEnabled((v) => !v)}
+            nextSyncSec={nextPulseSec}
+            evolvedCount={evolvedRules.length}
+            isSyncing={isPulseSyncing}
+            isAirGapped={isAirGapped}
+            onSyncNow={() => syncLiveWorldTechPulse(true)}
+            onAskPrompt={openPromptInConsole}
+            onMakeVideo={openPromptInConsole}
+            onBuildReport={(topic) => {
+              setIncomingStudioTask({ tab: 'report', prompt: topic });
+              setActiveTab('studio');
+            }}
+          />
+
+          {activeTab === 'console' && (
+            <OfflineAiConsole
+              engine={engine}
+              chip={selectedChip}
+              isAirGapped={isAirGapped}
+              currentVersion={currentVersion}
+              familyName={familyName}
+              members={members}
+              activeMember={activeMember}
+              onSelectMember={(id) => handleSelectMember(id, false)}
+              gadgets={gadgets}
+              onApplyGadgetCommands={handleApplyGadgetCommands}
+              onLogFamilyActivity={(summary, cat) => logFamilyActivity(summary, cat)}
+              queuedPrompt={queuedConsolePrompt}
+              onClearQueuedPrompt={() => setQueuedConsolePrompt(null)}
+              onInferenceStart={handleInferenceStart}
+              onInferenceExecuted={handleInferenceExecuted}
+              onOpenInBuilder={(app) => {
+                setIncomingBuilderApp(app);
+                setActiveTab('studio');
+              }}
+              onOpenInVideoStudio={(video) => {
+                setIncomingVideoProject(video);
+                setActiveTab('video');
+              }}
+              onOpenInStudioTask={(tab, prompt) => {
+                setIncomingStudioTask({ tab, prompt });
+                setActiveTab('studio');
+              }}
+              onAiEvolved={(trigger, response, category, nextPatchVersion) => {
+                setKnowledgeVersion((v) => v + 1);
+                persistEvolvedRules(
+                  [{ trigger, response, category: category || 'General' }],
+                  nextPatchVersion
+                );
+              }}
+              activeProjectId={
+                activeWorkspaceTab?.kind === 'chat' ? activeWorkspaceTab.id : 'default'
+              }
+              activeProjectTitle={
+                activeWorkspaceTab?.kind === 'chat' ? activeWorkspaceTab.title : 'Main AI Chat'
+              }
+              onRequestNewProject={handleCreateNewProject}
+              onRequestNewTab={() => setIsNewTabModalOpen(true)}
+              userMemory={userMemory}
+              onUpdateUserMemory={handleUpdateUserMemory}
+              authUser={authUser}
+              onSignInGmail={handleSignInGmail}
+              isAuthSigningIn={isAuthSigningIn}
+            />
+          )}
+
+          {activeTab === 'video' && (
+            <VideoEditorPro
+              key={activeWorkspaceTab?.kind === 'video' ? activeWorkspaceTab.id : 'video-main'}
+              isAirGapped={isAirGapped}
+              incomingVideo={incomingVideoProject}
+              onClearIncomingVideo={() => setIncomingVideoProject(null)}
+              onLogActivity={(summary, cat) => logFamilyActivity(summary, cat)}
+            />
+          )}
+
+          {activeTab === 'studio' && (
+            <CreatorBusinessStudio
+              isAirGapped={isAirGapped}
+              onLogActivity={(summary, cat) => logFamilyActivity(summary, cat)}
+              incomingApp={incomingBuilderApp}
+              onClearIncomingApp={() => setIncomingBuilderApp(null)}
+              incomingVideo={incomingVideoProject}
+              onClearIncomingVideo={() => setIncomingVideoProject(null)}
+              incomingStudioTask={incomingStudioTask}
+              onClearIncomingTask={() => setIncomingStudioTask(null)}
+            />
+          )}
 
         {activeTab === 'family' && (
           <FamilySubAiManager
@@ -808,7 +1165,93 @@ export default function App() {
             )}
           </div>
         )}
-      </main>
+        </main>
+      </div>
+
+      {/* Add New Tab Modal */}
+      {isNewTabModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-cyan-500/40 rounded-2xl max-w-md w-full overflow-hidden shadow-2xl text-xs">
+            <div className="bg-slate-950 px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+              <span className="font-bold text-white text-sm">Add New Workspace Tab</span>
+              <button
+                type="button"
+                onClick={() => setIsNewTabModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1 rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-4">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1.5">Tab Type</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNewTabKindInput('chat')}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
+                      newTabKindInput === 'chat'
+                        ? 'bg-cyan-950/60 border-cyan-400 text-white'
+                        : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <MessageSquare className="w-4 h-4 text-cyan-400 mb-1.5" />
+                    <div className="font-semibold">AI Chat Project</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">Fresh conversation &amp; AI tools</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewTabKindInput('video')}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
+                      newTabKindInput === 'video'
+                        ? 'bg-violet-950/60 border-violet-400 text-white'
+                        : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <Clapperboard className="w-4 h-4 text-violet-400 mb-1.5" />
+                    <div className="font-semibold">AI Video Editor</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">Upload &amp; edit video with ASSF AI</div>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">Tab Name (optional)</label>
+                <input
+                  value={newTabTitleInput}
+                  onChange={(e) => setNewTabTitleInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleCreateCustomTab(newTabTitleInput, newTabKindInput);
+                  }}
+                  placeholder={
+                    newTabKindInput === 'video'
+                      ? 'e.g., Travel Reel Edit'
+                      : 'e.g., Study Helper, Startup Ideas'
+                  }
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsNewTabModalOpen(false)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCreateCustomTab(newTabTitleInput, newTabKindInput)}
+                  className="px-4 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-semibold"
+                >
+                  Create Tab
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Clean Editorial Footer */}
       <footer className="border-t border-slate-900 bg-slate-950/80 px-6 py-4 text-xs font-mono text-slate-500">
