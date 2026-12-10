@@ -185,6 +185,43 @@ export function binarySearchFirst(arr: number[], target: number): number {
 • Injection Defense: Parameterized prepared statements stop SQLi structurally; context-aware output escaping + strict CSP block XSS.
 • Post-Quantum Cryptography: NIST FIPS 203 (\`ML-KEM\`) for key encapsulation and FIPS 204 (\`ML-DSA\`) for lattice-based digital signatures defend against harvest-now-decrypt-later attacks.`,
   },
+  {
+    id: 'phy-gravity-relativity',
+    category: 'Physics',
+    keywords: ['gravity', 'gravitational', 'newton', 'general relativity', 'spacetime', 'orbit', 'escape velocity'],
+    minScore: 1,
+    answer: `Gravity — Classical & General Relativity Explained:
+• Newtonian Gravitation: Every mass attracts every other mass with force \`F = G · (m₁ · m₂) / r²\`, where \`G ≈ 6.674 × 10⁻¹¹ N·m²/kg²\`. Near Earth's surface, gravitational acceleration is \`g ≈ 9.81 m/s²\`.
+• Einstein's General Relativity: Mass and energy curve the 4D fabric of spacetime, and objects in free fall follow geodesics (straightest possible paths) through that curved geometry.
+• Escape Velocity: To break free from a planet's gravity well, an object needs \`v_e = √(2GM / r)\` (~11.19 km/s on Earth).`,
+  },
+  {
+    id: 'cs-python-software',
+    category: 'Python',
+    keywords: ['python script', 'python app', 'build with python', 'fastapi', 'flask', 'python software'],
+    minScore: 1,
+    answer: `Modern Python Software Engineering Architecture:
+• Clean Project Setup: Use Python 3.12+ with \`uv\` or \`venv\`, type hints (\`typing\` / \`pydantic\`), and modular separation (\`routes/\`, \`services/\`, \`models/\`).
+• FastAPI Microservice: Async handlers, automatic OpenAPI docs at \`/docs\`, and Pydantic validation make building APIs and AI tools fast and type-safe.
+• CLI & Automation: Combine \`typer\` or \`argparse\` with \`pathlib\` and \`asyncio\` for clean cross-platform utilities.`,
+    codeExample: `\`\`\`python
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+app = FastAPI(title="ASSF Python Tool")
+
+class TaskRequest(BaseModel):
+    topic: str
+    steps: int = 3
+
+@app.post("/plan")
+def create_plan(req: TaskRequest):
+    return {
+        "topic": req.topic,
+        "roadmap": [f"Step {i + 1}: Execute {req.topic}" for i in range(req.steps)],
+    }
+\`\`\``,
+  },
 ];
 
 export function findDeepKnowledgeFallback(

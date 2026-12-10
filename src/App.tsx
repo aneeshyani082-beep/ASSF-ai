@@ -1171,6 +1171,19 @@ export default function App() {
           <Plus className="w-3.5 h-3.5" />
           <span>New Tab</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setGuideInitialChapter(activeTab);
+            setIsGuideOpen(true);
+          }}
+          className="ml-auto px-2.5 py-1 rounded-md bg-slate-900 hover:bg-slate-800 border border-cyan-500/40 text-cyan-200 flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+          title="Open ASSF Guider Assistant & Video Demonstrations"
+        >
+          <Film className="w-3.5 h-3.5 text-cyan-400" />
+          <span>Video Guide &amp; Helper</span>
+        </button>
       </div>
 
       {/* Left Sidebar Icon Rail + Main Content Frame */}
@@ -1594,21 +1607,6 @@ export default function App() {
         onClose={() => setIsGuideOpen(false)}
         onNavigateTab={(tab) => setActiveTab(tab)}
       />
-
-      {/* Quick Floating Guider & Video Tour Launcher */}
-      <button
-        type="button"
-        onClick={() => {
-          setGuideInitialChapter(activeTab);
-          setIsGuideOpen(true);
-        }}
-        className="fixed bottom-5 right-5 z-40 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 border border-cyan-500/50 text-white rounded-full shadow-xl flex items-center gap-2 text-xs font-semibold transition-colors"
-        title="Open ASSF Guider Assistant & Video Demonstrations"
-      >
-        <Film className="w-4 h-4 text-cyan-400" />
-        <span>Video Guide & Helper</span>
-        <Compass className="w-3.5 h-3.5 text-emerald-400" />
-      </button>
     </div>
   );
 }

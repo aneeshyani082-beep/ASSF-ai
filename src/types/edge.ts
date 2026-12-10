@@ -217,6 +217,24 @@ export type VideoWeatherType =
   | 'pollen'
   | 'speedlines';
 export type VideoTimeOfDay = 'auto' | 'sunrise' | 'day' | 'golden-hour' | 'sunset' | 'night';
+export type VideoFxType =
+  | 'none'
+  | 'glitch-rgb'
+  | 'vhs-retro'
+  | 'flash-beat'
+  | 'light-leak'
+  | 'shake-impact'
+  | 'blur-glow';
+export type VideoTextAnimation = 'fade-up' | 'typewriter' | 'pop-bounce' | 'glitch-flicker' | 'karaoke';
+export type VideoCaptionPosition = 'bottom' | 'center' | 'top-banner' | 'neon-box';
+export type VideoStickerBadge = 'none' | 'LIVE' | 'SUBSCRIBE' | '2026' | 'NEW' | 'PRO' | 'VIRAL';
+export type OpenArtStylePack =
+  | 'photoreal-cinema'
+  | 'anime-ghibli'
+  | 'cyberpunk-3d'
+  | 'pixar-3d'
+  | 'watercolor-ink'
+  | 'pixel-synth';
 
 export interface VideoColorSettings {
   brightness: number; // 70 - 130 (default 100)
@@ -247,6 +265,14 @@ export interface VideoScene {
   timeOfDay?: VideoTimeOfDay;
   transition?: VideoTransition;
   transitionSec?: number; // 0.2 - 1.2 (default 0.55)
+  videoFx?: VideoFxType;
+  textAnimation?: VideoTextAnimation;
+  captionPosition?: VideoCaptionPosition;
+  stickerBadge?: VideoStickerBadge;
+  clipSpeed?: number; // 0.5 - 2.0 (default 1.0)
+  fadeInOutSec?: number; // 0 - 1.2 (default 0)
+  artStyle?: OpenArtStylePack;
+  visualSeed?: number;
   sceneArtworkSvg?: string;
   mediaImage?: string; // Per-scene uploaded photo or AI frame
   recordedAudioUrl?: string; // Per-scene recorded microphone audio clip
@@ -259,6 +285,9 @@ export interface BuiltVideoProject {
   mood?: VideoMood;
   colorGrade?: VideoColorGrade;
   hudMode?: VideoHudMode;
+  artStyle?: OpenArtStylePack;
+  styleLock?: boolean;
+  autoBeatSync?: boolean;
   colorSettings?: VideoColorSettings;
   musicVolume?: number; // 0 - 1 (default 0.7)
   customMusicUrl?: string;
@@ -365,6 +394,7 @@ export interface ChatMessage {
   builtReport?: BuiltReportData;
   builtPoster?: BuiltPosterData;
   builtVisualSvg?: BuiltVisualSvgData;
+  suggestedFollowUps?: string[];
 }
 
 export interface GpioPin {

@@ -9,6 +9,7 @@ import {
   Mic,
   MicOff,
   Moon,
+  Radar,
   RotateCw,
   Send,
   Smile,
@@ -180,6 +181,7 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
   const [happiness, setHappiness] = useState<number>(85);
   const [affection, setAffection] = useState<number>(80);
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
+  const [handsFreeLoop, setHandsFreeLoop] = useState<boolean>(false);
   const [selectedLangCode, setSelectedLangCode] = useState<string>('auto');
   const [customLanguageInput, setCustomLanguageInput] = useState<string>('');
   const [isListening, setIsListening] = useState<boolean>(false);
@@ -201,11 +203,18 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const expressionRef = useRef<JuniorExpression>('happy');
   expressionRef.current = expression;
+  const isListeningRef = useRef<boolean>(false);
+  isListeningRef.current = isListening;
+  const handsFreeLoopRef = useRef<boolean>(false);
+  handsFreeLoopRef.current = handsFreeLoop;
+  const isSpeakingRef = useRef<boolean>(false);
+  const toggleVoiceMicRef = useRef<() => void>(() => {});
   const recognitionRef = useRef<any>(null);
   const lastPetRewardMsRef = useRef<number>(0);
   const lastTickleRewardMsRef = useRef<number>(0);
   const lastSpeakMsRef = useRef<number>(0);
   const lastShakeMsRef = useRef<number>(0);
+  const lastRadarMsRef = useRef<number>(0);
   const lastSleepZzzMsRef = useRef<number>(0);
   const shakeOutcomeIdxRef = useRef<number>(0);
   const isDraggingPetRef = useRef<boolean>(false);
@@ -222,6 +231,7 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
     headSpinAngle: 0,
     headSpinRemaining: 0,
     glitchFlickerTimer: 0,
+    radarScanTimer: 0,
   });
 
   const imagesRef = useRef<Record<keyof typeof SPRITES_SRC, HTMLImageElement | null>>({
@@ -282,6 +292,22 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
             : mood === 'innocent'
             ? 1.28
             : 1.16,
+        onStart: () => {
+          isSpeakingRef.current = true;
+        },
+        onEnd: () => {
+          isSpeakingRef.current = false;
+          if (handsFreeLoopRef.current && !isListeningRef.current && mood !== 'sleeping') {
+            setTimeout(() => {
+              if (handsFreeLoopRef.current && !isListeningRef.current) {
+                toggleVoiceMicRef.current();
+              }
+            }, 320);
+          }
+        },
+        onError: () => {
+          isSpeakingRef.current = false;
+        },
       });
     },
     [voiceEnabled, selectedLangCode, customLanguageInput]
@@ -460,6 +486,9 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
       }
       if (anim.glitchFlickerTimer > 0) {
         anim.glitchFlickerTimer = Math.max(0, anim.glitchFlickerTimer - dt);
+      }
+      if (anim.radarScanTimer > 0) {
+        anim.radarScanTimer = Math.max(0, anim.radarScanTimer - dt);
       }
       if (anim.headSpinRemaining > 0.02) {
         const stepAngle = Math.max(dt * 12, anim.headSpinRemaining * Math.min(1, dt * 5.2));
@@ -774,6 +803,57 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
       }
       particlesRef.current = nextFx;
 
+      // Radar sweep laser arc when Glitch Radar Scan is active
+      if (anim.radarScanTimer > 0) {
+        const prog = 1 - anim.radarScanTimer / 1.6;
+        const beamX = prog * STAGE_W;
+        ctx.save();
+        const beamGrad = ctx.createLinearGradient(beamX - 42, 0, beamX + 8, 0);
+        beamGrad.addColorStop(0, 'rgba(34, 211, 238, 0)');
+        beamGrad.addColorStop(0.8, 'rgba(34, 211, 238, 0.38)');
+        beamGrad.addColorStop(1, 'rgba(163, 230, 53, 0.72)');
+        ctx.fillStyle = beamGrad;
+        ctx.fillRect(beamX - 42, 0, 50, STAGE_H);
+
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 40 + prog * 170, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Live Speaking / Listening Antenna Pulse & Animated Equalizer HUD
+      if (isSpeakingRef.current || isListeningRef.current) {
+        const activeColor = isListeningRef.current ? '#fb7185' : '#22d3ee';
+        ctx.save();
+        const waveR = 14 + Math.abs(Math.sin(now * 0.014)) * 18;
+        ctx.strokeStyle = activeColor;
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.65;
+        ctx.beginPath();
+        ctx.arc(cx, cy - 84, waveR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Bottom-left Live Audio Equalizer Bars
+        ctx.globalAlpha = 0.92;
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.75)';
+        ctx.fillRect(14, STAGE_H - 36, 152, 24);
+        ctx.strokeStyle = activeColor;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(14, STAGE_H - 36, 152, 24);
+
+        for (let b = 0; b < 9; b++) {
+          const barH = 4 + Math.abs(Math.sin(now * 0.018 + b * 0.85)) * 13;
+          ctx.fillStyle = b % 2 === 0 ? activeColor : '#a3e635';
+          ctx.fillRect(22 + b * 6, STAGE_H - 16 - barH, 3.5, barH);
+        }
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = 'bold 10px monospace';
+        ctx.fillText(isListeningRef.current ? 'LISTENING...' : 'SPEAKING...', 82, STAGE_H - 20);
+        ctx.restore();
+      }
+
       rafId = requestAnimationFrame(draw);
     };
 
@@ -951,6 +1031,42 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
     triggerShakeSpin();
   };
 
+  const scanGlitches = useCallback(() => {
+    const now = Date.now();
+    if (now - lastRadarMsRef.current < 1800) return;
+    lastRadarMsRef.current = now;
+    sound.playFlashTick();
+    animStateRef.current.radarScanTimer = 1.6;
+    setExpression('thinking');
+    setStatusBubble('Radar sweep engaged... scanning neural sector for Glitch anomalies!');
+
+    setTimeout(() => {
+      const zappedGlitch = expressionRef.current === 'glitch' || Math.random() < 0.6;
+      if (zappedGlitch) {
+        sound.playOtaSuccess();
+        spawnFx(STAGE_W * 0.5, STAGE_H * 0.42, 'cyan', 6, 'GLITCH ZAP! +4');
+        spawnFx(STAGE_W * 0.5, STAGE_H * 0.42, 'gold', 4);
+        const msg =
+          'Radar locked and zapped a rogue Glitch packet! System integrity restored to 100% — earned +4 Coins!';
+        setExpression('happy');
+        setHappiness((v) => Math.min(100, v + 6));
+        setAffection((v) => Math.min(100, v + 3));
+        setStatusBubble(msg);
+        onEarnCompanionCoins(4, 15, 'Glitch Radar Scan');
+        speakText(msg, 'happy');
+      } else {
+        sound.playOtaSuccess();
+        spawnFx(STAGE_W * 0.5, STAGE_H * 0.42, 'cyan', 4, 'SECTOR CLEAR! +4');
+        const msg = 'Sector scan complete — zero Glitches detected! Shields at full charge (+4 Coins)!';
+        setExpression('happy');
+        setHappiness((v) => Math.min(100, v + 4));
+        setStatusBubble(msg);
+        onEarnCompanionCoins(4, 15, 'Glitch Radar Scan');
+        speakText(msg, 'happy');
+      }
+    }, 950);
+  }, [onEarnCompanionCoins, spawnFx, speakText]);
+
   const sendCompanionMessage = useCallback(
     async (rawText: string, actionType: 'chat' | 'advice' | 'laugh' = 'chat') => {
       const trimmed = rawText.trim();
@@ -1127,8 +1243,18 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
       setIsListening(false);
     }
   };
+  toggleVoiceMicRef.current = toggleVoiceMic;
 
   const isSleeping = expression === 'sleeping';
+  const bondScore = Math.round((affection + happiness) / 2);
+  const bondTier =
+    bondScore >= 95
+      ? 'Quantum Soulmate'
+      : bondScore >= 85
+      ? 'Cyber Twin'
+      : bondScore >= 70
+      ? 'Best Friend'
+      : 'Buddy';
 
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
@@ -1148,6 +1274,9 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
             }`}
           >
             {isSleeping ? 'SLEEPING' : expression === 'glitch' ? 'GLITCH FACE' : 'AWAKE'}
+          </span>
+          <span className="px-2 py-0.5 rounded text-[10px] font-semibold border bg-cyan-500/10 border-cyan-500/35 text-cyan-300">
+            Bond: {bondTier}
           </span>
         </div>
 
@@ -1198,7 +1327,12 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
           </span>
           <button
             type="button"
-            onClick={() => setVoiceEnabled((v) => !v)}
+            onClick={() => {
+              setVoiceEnabled((v) => {
+                if (v) setHandsFreeLoop(false);
+                return !v;
+              });
+            }}
             className={`px-2 py-1 rounded-md border flex items-center gap-1 transition-colors ${
               voiceEnabled
                 ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
@@ -1207,6 +1341,26 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
           >
             {voiceEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
             <span>{voiceEnabled ? 'Audio ON' : 'Muted'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!SpeechRecognitionAPI) {
+                setStatusBubble('Voice mic not supported in this browser—type in any language and Junior speaks aloud!');
+                return;
+              }
+              setVoiceEnabled(true);
+              setHandsFreeLoop((h) => !h);
+            }}
+            className={`px-2 py-1 rounded-md border flex items-center gap-1 transition-colors ${
+              handsFreeLoop
+                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+            }`}
+            title="Automatically re-open voice mic after Junior finishes speaking"
+          >
+            <Mic className="w-3 h-3" />
+            <span>{handsFreeLoop ? 'Hands-Free ON' : 'Hands-Free'}</span>
           </button>
         </div>
       </div>
@@ -1347,6 +1501,15 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>Tickle Tap (+2)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={scanGlitches}
+            className="px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/50 text-cyan-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Radar className="w-3.5 h-3.5" />
+            <span>Glitch Radar (+4 Coins)</span>
           </button>
 
           <button

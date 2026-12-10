@@ -2,15 +2,20 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { sound } from '../services/soundEffects';
 import {
   BuiltVideoProject,
+  OpenArtStylePack,
   VideoActorType,
   VideoAspectRatio,
   VideoCameraMotion,
+  VideoCaptionPosition,
   VideoColorGrade,
   VideoColorSettings,
+  VideoFxType,
   VideoHudMode,
   VideoMood,
   VideoPalette,
   VideoScene,
+  VideoStickerBadge,
+  VideoTextAnimation,
   VideoTimeOfDay,
   VideoTransition,
   VideoVisualStyle,
@@ -18,13 +23,18 @@ import {
 } from '../types/edge';
 import {
   DEFAULT_VIDEO_COLOR_SETTINGS,
+  OPENART_STYLE_PACKS,
+  applyBeatSyncToProject,
   applyOfflineAiVideoEdit,
   buildExtendedOfflineScenes,
   buildOfflineVideoProject,
   buildProceduralSceneArtworkSvg,
+  buildViralHookVideoProject,
   detectColorGradeFromMood,
+  enhanceOpenArtDirectorPrompt,
   getSceneAtTime,
   preloadVideoProjectAssets,
+  regenerateClipVisual,
   renderProjectToWebmBlob,
   renderVideoSceneFrame,
   startLiveMoodSoundtrack,
@@ -69,6 +79,8 @@ import {
   X,
   Film,
   Maximize2,
+  Sparkles,
+  Zap,
 } from 'lucide-react';
 import { FullscreenVideoModal } from './FullscreenVideoModal';
 
@@ -81,7 +93,7 @@ interface VideoEditorProProps {
   onLogActivity?: (summary: string, category: 'chat' | 'gadget' | 'family' | 'engineering') => void;
 }
 
-type InspectorTab = 'clip' | 'color' | 'audio' | 'copilot';
+type InspectorTab = 'clip' | 'effects' | 'color' | 'audio' | 'copilot';
 
 const INITIAL_PRO_PROJECT: BuiltVideoProject = {
   title: 'NovaBuds Pro · Launch Film',
@@ -218,6 +230,7 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
   const [aiDirectorPrompt, setAiDirectorPrompt] = useState<string>(
     'Cinematic sunrise documentary over Tokyo skyline and Pacific ocean waves'
   );
+  const [selectedArtStyle, setSelectedArtStyle] = useState<OpenArtStylePack>('photoreal-cinema');
   const [aiEditCommand, setAiEditCommand] = useState<string>('');
   const [isGeneratingNew, setIsGeneratingNew] = useState<boolean>(false);
   const [isApplyingAiEdit, setIsApplyingAiEdit] = useState<boolean>(false);
@@ -913,18 +926,24 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
         if (res.ok) {
           const json = await res.json();
           if (Array.isArray(json.data?.scenes) && json.data.scenes.length > 0) {
+            const pack = OPENART_STYLE_PACKS.find((p) => p.id === selectedArtStyle);
             const generated: BuiltVideoProject = {
               title: json.data.title || prompt.slice(0, 44),
               aspectRatio: json.data.aspectRatio || aspect,
               mood: json.data.mood || project.mood,
-              colorGrade: json.data.colorGrade || detectColorGradeFromMood(json.data.mood || 'cinematic'),
+              colorGrade:
+                selectedArtStyle !== 'photoreal-cinema' && pack
+                  ? pack.grade
+                  : json.data.colorGrade || detectColorGradeFromMood(json.data.mood || 'cinematic'),
               hudMode: json.data.hudMode || hudMode,
+              artStyle: selectedArtStyle,
               fps: json.data.fps || project.fps || 30,
               musicVolume: project.musicVolume ?? 0.7,
               colorSettings: { ...DEFAULT_VIDEO_COLOR_SETTINGS },
               ...(project.sourceImage ? { sourceImage: project.sourceImage } : {}),
               scenes: json.data.scenes.map((sc: VideoScene) => ({
                 ...sc,
+                artStyle: selectedArtStyle,
                 transition: sc.transition || 'dissolve',
                 transitionSec: sc.transitionSec ?? 0.55,
                 motionIntensity: sc.motionIntensity ?? 1.0,
@@ -940,13 +959,20 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
             playheadRef.current = 0;
             setPlayheadSec(0);
             sound.playOtaSuccess();
-            showToast(`Created "${generated.title}"`);
+            showToast(`Created "${generated.title}" (${pack?.label || 'Cinema'})`);
             onLogActivity?.(`Directed Pro video "${generated.title}"`, 'engineering');
             return;
           }
         }
       }
-      const offlineProj = buildOfflineVideoProject(prompt, project.sourceImage);
+      const baseOffline = buildOfflineVideoProject(prompt, project.sourceImage);
+      const pack = OPENART_STYLE_PACKS.find((p) => p.id === selectedArtStyle);
+      const offlineProj: BuiltVideoProject = {
+        ...baseOffline,
+        artStyle: selectedArtStyle,
+        ...(selectedArtStyle !== 'photoreal-cinema' && pack ? { colorGrade: pack.grade } : {}),
+        scenes: baseOffline.scenes.map((sc) => ({ ...sc, artStyle: selectedArtStyle })),
+      };
       await preloadVideoProjectAssets(offlineProj);
       commitProject(offlineProj, true);
       setSelectedSceneIdx(0);
@@ -957,6 +983,19 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
     } finally {
       setIsGeneratingNew(false);
     }
+  };
+
+  const handleBuildViralReel = async () => {
+    const topic = aiDirectorPrompt.trim() || project.title;
+    const viralProj = buildViralHookVideoProject(topic, selectedArtStyle, project.sourceImage);
+    await preloadVideoProjectAssets(viralProj);
+    commitProject(viralProj, true);
+    setSelectedSceneIdx(0);
+    playheadRef.current = 0;
+    setPlayheadSec(0);
+    sound.playOtaSuccess();
+    showToast('Built 9:16 Viral Beat-Sync Reel with Karaoke Captions & OpenArt Style!');
+    onLogActivity?.(`Created Viral Beat-Sync Reel "${viralProj.title}"`, 'engineering');
   };
 
   const handleRunAiEdit = async (customCmd?: string) => {
@@ -1603,14 +1642,15 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
         </div>
 
         {/* Right 5 Cols: Tabbed Inspector */}
-        <div className="lg:col-span-5 bg-slate-900/50 flex flex-col min-h-[460px] max-h-[560px]">
+        <div className="lg:col-span-5 bg-slate-900/50 flex flex-col min-h-[460px] max-h-[580px]">
           {/* Inspector Tabs */}
-          <div className="grid grid-cols-4 border-b border-slate-800 bg-slate-900 text-xs font-medium">
+          <div className="grid grid-cols-5 border-b border-slate-800 bg-slate-900 text-[11px] font-medium">
             {[
               { id: 'clip', label: 'Clip', icon: Sliders },
-              { id: 'color', label: 'Color & FX', icon: Palette },
+              { id: 'effects', label: 'FX & Art', icon: Sparkles },
+              { id: 'color', label: 'Color', icon: Palette },
               { id: 'audio', label: 'Audio', icon: Music },
-              { id: 'copilot', label: 'AI Copilot', icon: Wand2 },
+              { id: 'copilot', label: 'AI Studio', icon: Wand2 },
             ].map((t) => {
               const Icon = t.icon;
               const active = inspectorTab === t.id;
@@ -1619,7 +1659,7 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
                   key={t.id}
                   type="button"
                   onClick={() => setInspectorTab(t.id as InspectorTab)}
-                  className={`py-2.5 px-2 flex items-center justify-center gap-1.5 border-b-2 transition-colors whitespace-nowrap ${
+                  className={`py-2.5 px-1.5 flex items-center justify-center gap-1 border-b-2 transition-colors whitespace-nowrap ${
                     active
                       ? 'border-cyan-400 text-cyan-300 bg-slate-950/60 font-semibold'
                       : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -1965,7 +2005,247 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
               </>
             )}
 
-            {/* TAB 2: COLOR & OPTICAL FX */}
+            {/* TAB 2: CAPCUT VIDEO FX, KINETIC CAPTIONS & OPENART STYLE STUDIO */}
+            {inspectorTab === 'effects' && activeScene && (
+              <div className="space-y-4">
+                {/* OpenArt Style Model Selector + Storyboard Variant Regenerator */}
+                <div className="space-y-2 pb-3 border-b border-slate-800">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                      <span>OpenArt AI Style Engine</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const patch = regenerateClipVisual(
+                          activeScene,
+                          project.title,
+                          selectedSceneIdx,
+                          activeScene.artStyle || project.artStyle || 'photoreal-cinema'
+                        );
+                        updateSelectedScene(patch, true);
+                        sound.playOtaSuccess();
+                        showToast(`Regenerated Clip 0${selectedSceneIdx + 1} visual variant #${patch.visualSeed}`);
+                      }}
+                      className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 text-[11px] font-semibold flex items-center gap-1"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Regenerate Visual Variant</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {OPENART_STYLE_PACKS.map((pack) => {
+                      const activeStyle = (activeScene.artStyle || project.artStyle || 'photoreal-cinema') === pack.id;
+                      return (
+                        <button
+                          key={pack.id}
+                          type="button"
+                          onClick={() => {
+                            if (project.styleLock) {
+                              commitProject(
+                                (p) => ({
+                                  ...p,
+                                  artStyle: pack.id,
+                                  colorGrade: pack.grade,
+                                  scenes: p.scenes.map((s) => ({ ...s, artStyle: pack.id })),
+                                }),
+                                true
+                              );
+                            } else {
+                              updateSelectedScene({ artStyle: pack.id }, true);
+                            }
+                            sound.playFlashTick();
+                          }}
+                          className={`px-2 py-1.5 rounded-lg border text-left transition-colors ${
+                            activeStyle
+                              ? 'bg-amber-950/40 border-amber-400 text-amber-100 font-semibold'
+                              : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="text-[11px] truncate">{pack.label}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <label className="flex items-center justify-between text-[11px] text-slate-300 pt-1 cursor-pointer">
+                    <span>Character &amp; Style Consistency Lock (all scenes)</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(project.styleLock)}
+                      onChange={(e) => {
+                        const locked = e.target.checked;
+                        const targetStyle = activeScene.artStyle || project.artStyle || 'photoreal-cinema';
+                        commitProject(
+                          (p) => ({
+                            ...p,
+                            styleLock: locked,
+                            artStyle: targetStyle,
+                            ...(locked ? { scenes: p.scenes.map((s) => ({ ...s, artStyle: targetStyle })) } : {}),
+                          }),
+                          true
+                        );
+                      }}
+                      className="accent-amber-400"
+                    />
+                  </label>
+                </div>
+
+                {/* CapCut Pro Visual FX Overlays */}
+                <div className="space-y-2 pb-3 border-b border-slate-800">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-white flex items-center gap-1.5">
+                      <Zap className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>CapCut Video Effects (Clip 0{selectedSceneIdx + 1})</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fx = activeScene.videoFx || 'none';
+                        commitProject(
+                          (p) => ({
+                            ...p,
+                            scenes: p.scenes.map((s) => ({
+                              ...s,
+                              videoFx: fx,
+                              textAnimation: activeScene.textAnimation || 'fade-up',
+                              captionPosition: activeScene.captionPosition || 'bottom',
+                            })),
+                          }),
+                          true
+                        );
+                        showToast('Applied FX & Kinetic Captions to all clips');
+                      }}
+                      className="text-[11px] text-cyan-400 hover:text-cyan-300"
+                    >
+                      Apply to All
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'none', label: 'Clean / None' },
+                        { id: 'glitch-rgb', label: 'RGB Glitch' },
+                        { id: 'vhs-retro', label: 'VHS Retro 90s' },
+                        { id: 'flash-beat', label: 'Beat Flash' },
+                        { id: 'light-leak', label: 'Cinema Leak' },
+                        { id: 'shake-impact', label: 'Impact Shake' },
+                        { id: 'blur-glow', label: 'Dream Bloom' },
+                      ] as { id: VideoFxType; label: string }[]
+                    ).map((fx) => (
+                      <button
+                        key={fx.id}
+                        type="button"
+                        onClick={() => updateSelectedScene({ videoFx: fx.id }, true)}
+                        className={`px-2 py-1.5 rounded-lg border text-left text-[11px] transition-colors ${
+                          (activeScene.videoFx || 'none') === fx.id
+                            ? 'bg-cyan-950/50 border-cyan-400 text-cyan-100 font-semibold'
+                            : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        {fx.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Speed Ramp Curve & Fade In/Out */}
+                <div className="grid grid-cols-2 gap-3 pb-3 border-b border-slate-800">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-slate-400 mb-1">
+                      <span>Clip Speed Ramp</span>
+                      <span className="font-mono tabular-nums text-cyan-300">
+                        {(activeScene.clipSpeed ?? 1.0).toFixed(2)}x
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={2.0}
+                      step={0.1}
+                      value={activeScene.clipSpeed ?? 1.0}
+                      onChange={(e) => updateSelectedScene({ clipSpeed: Number(e.target.value) })}
+                      className="w-full accent-cyan-400"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] text-slate-400 mb-1">
+                      <span>Fade In / Fade Out</span>
+                      <span className="font-mono tabular-nums text-cyan-300">
+                        {(activeScene.fadeInOutSec ?? 0).toFixed(1)}s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.2}
+                      step={0.1}
+                      value={activeScene.fadeInOutSec ?? 0}
+                      onChange={(e) => updateSelectedScene({ fadeInOutSec: Number(e.target.value) })}
+                      className="w-full accent-cyan-400"
+                    />
+                  </div>
+                </div>
+
+                {/* Kinetic Captions & Sticker Overlays */}
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Caption Motion</label>
+                    <select
+                      value={activeScene.textAnimation || 'fade-up'}
+                      onChange={(e) =>
+                        updateSelectedScene({ textAnimation: e.target.value as VideoTextAnimation }, true)
+                      }
+                      className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1.5 text-white"
+                    >
+                      <option value="fade-up">Fade Up</option>
+                      <option value="karaoke">Karaoke Word Sync</option>
+                      <option value="typewriter">Typewriter</option>
+                      <option value="pop-bounce">Pop Bounce</option>
+                      <option value="glitch-flicker">Glitch Flicker</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Caption Style</label>
+                    <select
+                      value={activeScene.captionPosition || 'bottom'}
+                      onChange={(e) =>
+                        updateSelectedScene({ captionPosition: e.target.value as VideoCaptionPosition }, true)
+                      }
+                      className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1.5 text-white"
+                    >
+                      <option value="bottom">Bottom Pill</option>
+                      <option value="center">Center Reels</option>
+                      <option value="top-banner">Top Banner</option>
+                      <option value="neon-box">Neon Border</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Sticker Badge</label>
+                    <select
+                      value={activeScene.stickerBadge || 'none'}
+                      onChange={(e) =>
+                        updateSelectedScene({ stickerBadge: e.target.value as VideoStickerBadge }, true)
+                      }
+                      className="w-full bg-slate-950 border border-slate-800 rounded px-2 py-1.5 text-white"
+                    >
+                      <option value="none">None</option>
+                      <option value="LIVE">● LIVE</option>
+                      <option value="VIRAL">⚡ VIRAL CUT</option>
+                      <option value="SUBSCRIBE">★ SUBSCRIBE</option>
+                      <option value="NEW">✦ NEW DROP</option>
+                      <option value="PRO">PRO STUDIO</option>
+                      <option value="2026">2026 PRO</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: COLOR & OPTICAL FX */}
             {inspectorTab === 'color' && (
               <>
                 <div className="flex items-center justify-between">
@@ -2227,11 +2507,11 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
                   <div className="grid grid-cols-2 gap-1.5 pt-1">
                     {[
                       { label: 'Fast Reel Pace', cmd: 'Make pacing faster and punchy with zoom-blur cuts' },
-                      { label: '60 FPS Action', cmd: 'Set 60 fps with speed lines and dynamic action energy' },
-                      { label: 'Night Rain', cmd: 'Switch to night sky with rain weather and cyber neon grade' },
-                      { label: 'Teal & Orange', cmd: 'Switch to Teal & Orange blockbuster grade' },
-                      { label: 'Noir Documentary', cmd: 'Noir black & white documentary slow dissolve pacing' },
-                      { label: 'Rewrite Scripts', cmd: 'Rewrite all voiceovers and headlines to sound sharp and inspiring' },
+                      { label: 'Beat Sync 60 FPS', cmd: 'Beat sync cuts to 60 fps viral hook speed' },
+                      { label: 'RGB Glitch + Neon', cmd: 'Apply RGB glitch effect and Cyberpunk 3D neon look' },
+                      { label: 'VHS Retro 90s', cmd: 'Apply VHS retro tape effect with Kodak film grade' },
+                      { label: 'Anime Studio Look', cmd: 'Switch to Anime Ghibli painted style with golden hour' },
+                      { label: 'Karaoke Captions', cmd: 'Enable synced karaoke word-highlight captions in center' },
                     ].map((q) => (
                       <button
                         key={q.label}
@@ -2256,8 +2536,39 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
                   </button>
                 </div>
 
-                <div className="pt-3 border-t border-slate-800 space-y-2">
-                  <div className="font-semibold text-white">Generate New AI Video Project</div>
+                <div className="pt-3 border-t border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-white">OpenArt &amp; AI Director</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAiDirectorPrompt(enhanceOpenArtDirectorPrompt(aiDirectorPrompt, selectedArtStyle));
+                        sound.playFlashTick();
+                      }}
+                      className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[11px] font-medium flex items-center gap-1"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Enhance Prompt</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {OPENART_STYLE_PACKS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setSelectedArtStyle(p.id)}
+                        className={`px-2 py-0.5 rounded text-[10px] border transition-colors ${
+                          selectedArtStyle === p.id
+                            ? 'bg-amber-400 text-slate-950 border-amber-300 font-bold'
+                            : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+
                   <textarea
                     rows={2}
                     value={aiDirectorPrompt}
@@ -2265,7 +2576,7 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
                     placeholder="Describe a new film, product commercial, documentary, or vertical reel..."
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
                   />
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => sourceRefPhotoInputRef.current?.click()}
@@ -2285,12 +2596,22 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
                     )}
                     <button
                       type="button"
+                      onClick={handleBuildViralReel}
+                      disabled={isGeneratingNew}
+                      className="px-2.5 py-2 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/60 text-violet-200 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                      title="Generate 9:16 Hook Reel with Karaoke Captions & Beat Sync"
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>Viral Reel</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={handleCreateNewAiVideo}
                       disabled={isGeneratingNew || !aiDirectorPrompt.trim()}
                       className="flex-1 py-2 px-3 rounded-lg bg-cyan-400 hover:bg-cyan-300 disabled:opacity-40 text-slate-950 font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
                     >
                       {isGeneratingNew ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
-                      <span>{isGeneratingNew ? 'Directing...' : 'Generate New Film'}</span>
+                      <span>{isGeneratingNew ? 'Directing...' : 'Generate Film'}</span>
                     </button>
                   </div>
                 </div>
@@ -2356,6 +2677,19 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Delete</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                commitProject((p) => applyBeatSyncToProject(p, 2.5), true);
+                sound.playOtaSuccess();
+                showToast('Synced clips to 2.5s rhythmic beats @ 60 FPS');
+              }}
+              className="px-2.5 py-1.5 rounded bg-slate-900 border border-amber-500/50 hover:border-amber-400 text-amber-300 text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              title="CapCut Auto Beat-Sync all clip cuts to rhythm"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>Beat Sync</span>
             </button>
           </div>
 
@@ -2441,7 +2775,41 @@ export const VideoEditorPro: React.FC<VideoEditorProProps> = ({
                       <div className="text-xs font-medium truncate mt-0.5">{sc.headline}</div>
                       <div className="text-[10px] text-slate-400 truncate">
                         {sc.mediaImage ? 'Photo' : sc.visualStyle || 'aurora'} · {sc.transition || 'dissolve'}
+                        {(sc.clipSpeed && sc.clipSpeed !== 1) ? ` · ${sc.clipSpeed}x` : ''}
                       </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Track FX1: CapCut Video FX, Speed & OpenArt Style Tags */}
+            <div className="flex items-stretch gap-1">
+              <div className="w-16 shrink-0 bg-slate-950 border border-slate-800 rounded px-2 flex flex-col justify-center text-[10px] font-mono text-slate-400">
+                <span className="text-amber-300 font-semibold">FX1</span>
+                <span>Effects</span>
+              </div>
+              <div className="flex-1 flex gap-1 min-w-0">
+                {project.scenes.map((sc, i) => {
+                  const pct = (Math.max(2, sc.durationSec || 4) / Math.max(1, totalSec)) * 100;
+                  const fxTag = sc.videoFx && sc.videoFx !== 'none' ? sc.videoFx : sc.artStyle || project.artStyle || 'clean';
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      style={{ width: `${pct}%` }}
+                      onClick={() => {
+                        setSelectedSceneIdx(i);
+                        setInspectorTab('effects');
+                      }}
+                      className={`text-left px-2 py-1 rounded border text-[10px] font-mono truncate min-w-[78px] ${
+                        i === selectedSceneIdx
+                          ? 'bg-amber-950/30 border-amber-400/60 text-amber-200'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {fxTag}
+                      {sc.stickerBadge && sc.stickerBadge !== 'none' ? ` · ${sc.stickerBadge}` : ''}
                     </button>
                   );
                 })}

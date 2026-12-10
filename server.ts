@@ -77,8 +77,9 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label = 'Upstream timeo
   });
 }
 
-// Server-wide Free-Tier Gemini Quota Circuit Breakers (Search Grounding vs Core Model)
-let globalQuotaCooldownUntilMs = 0;
+// Server-wide Free-Tier Gemini Quota Circuit Breakers (per-model + search grounding)
+let hydrogenQuotaCooldownUntilMs = 0;
+let liteQuotaCooldownUntilMs = 0;
 let searchQuotaCooldownUntilMs = 0;
 
 function isQuotaExhaustedError(err: unknown): boolean {
@@ -91,7 +92,7 @@ function noteSearchQuotaExhaustedError(err: unknown): boolean {
   const nextCooldown = Date.now() + 10 * 60_000;
   if (nextCooldown > searchQuotaCooldownUntilMs) {
     searchQuotaCooldownUntilMs = nextCooldown;
-    console.info('[ASSF Grounding Guard] Search/URL grounding quota cooling down (10m); continuing on core Gemini 4 model.');
+    console.info('[ASSF Grounding Guard] Search/URL grounding quota cooling down (10m); continuing on core Gemini model.');
   }
   return true;
 }
@@ -100,18 +101,86 @@ function isSearchQuotaCooldownActive(): boolean {
   return Date.now() < searchQuotaCooldownUntilMs;
 }
 
-function noteQuotaExhaustedError(err: unknown): boolean {
+function isHydrogenAvailable(): boolean {
+  return Date.now() >= hydrogenQuotaCooldownUntilMs;
+}
+
+function isLiteAvailable(): boolean {
+  return Date.now() >= liteQuotaCooldownUntilMs;
+}
+
+function noteQuotaExhaustedError(err: unknown, modelUsed = 'gemini-4-hydrogen'): boolean {
   if (!isQuotaExhaustedError(err)) return false;
-  const nextCooldown = Date.now() + 45_000;
-  if (nextCooldown > globalQuotaCooldownUntilMs) {
-    globalQuotaCooldownUntilMs = nextCooldown;
-    console.info('[ASSF Quota Guard] Core Gemini quota cooling down (45s); serving cached & local synthesis engines cleanly.');
+  const nextCooldown = Date.now() + 90_000;
+  if (modelUsed === 'gemini-3.5-flash-lite') {
+    if (nextCooldown > liteQuotaCooldownUntilMs) {
+      liteQuotaCooldownUntilMs = nextCooldown;
+      console.info('[ASSF Quota Guard] gemini-3.5-flash-lite quota cooling down (90s); serving open-knowledge & edge engines.');
+    }
+  } else {
+    if (nextCooldown > hydrogenQuotaCooldownUntilMs) {
+      hydrogenQuotaCooldownUntilMs = nextCooldown;
+      console.info('[ASSF Quota Guard] gemini-4-hydrogen quota cooling down (90s); failing over seamlessly to gemini-3.5-flash-lite.');
+    }
   }
   return true;
 }
 
 function isQuotaCooldownActive(): boolean {
-  return Date.now() < globalQuotaCooldownUntilMs;
+  return !isHydrogenAvailable() && !isLiteAvailable();
+}
+
+function resolveActiveModelAndThinking(desiredLevel: ThinkingLevel): { model: string; thinkingLevel: ThinkingLevel } {
+  if (isHydrogenAvailable()) {
+    return { model: 'gemini-4-hydrogen', thinkingLevel: desiredLevel };
+  }
+  return {
+    model: 'gemini-3.5-flash-lite',
+    thinkingLevel:
+      desiredLevel === ThinkingLevel.HIGH || desiredLevel === ThinkingLevel.XHIGH
+        ? ThinkingLevel.LOW
+        : ThinkingLevel.MINIMAL,
+  };
+}
+
+async function generateContentWithFailover(
+  ai: GoogleGenAI,
+  params: { contents: any; config?: any },
+  desiredLevel: ThinkingLevel,
+  timeoutMs = 9000,
+  label = 'Gemini timeout'
+): Promise<any> {
+  const first = resolveActiveModelAndThinking(desiredLevel);
+  try {
+    return await withTimeout(
+      ai.models.generateContent({
+        model: first.model,
+        contents: params.contents,
+        config: {
+          ...(params.config || {}),
+          thinkingConfig: { thinkingLevel: first.thinkingLevel },
+        },
+      }),
+      timeoutMs,
+      label
+    );
+  } catch (err) {
+    if (noteQuotaExhaustedError(err, first.model) && first.model === 'gemini-4-hydrogen' && isLiteAvailable()) {
+      return await withTimeout(
+        ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
+          contents: params.contents,
+          config: {
+            ...(params.config || {}),
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          },
+        }),
+        timeoutMs,
+        `${label} (lite)`
+      );
+    }
+    throw err;
+  }
 }
 
 const VIDEO_RESPONSE_CACHE = new Map<string, any>();
@@ -768,16 +837,16 @@ Return ONLY valid JSON:
         : `Direct an accurate, realistic multi-plane animated AI video tailored specifically to: "${prompt}"`,
     });
 
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+    const response = await generateContentWithFailover(
+      ai,
+      {
         contents: [{ role: 'user', parts }],
         config: {
           systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
         },
-      }),
+      },
+      ThinkingLevel.LOW,
       10500,
       'Video generator timeout'
     );
@@ -946,9 +1015,9 @@ async function generatePhotoProject(prompt: string, sourceImage?: string) {
 
   try {
     const ai = getAiClient();
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+    const response = await generateContentWithFailover(
+      ai,
+      {
         contents: sourceImage
           ? `Enhance and re-light this attached photo for: "${clean}"`
           : `Create a rich photorealistic layered vector SVG photograph (viewBox='0 0 1280 720', detailed multi-stop gradients, soft shadows, atmospheric sky, realistic main subject silhouette for "${analyzed.subjectLabel}", rim lighting, reflections) for: "${clean}"`,
@@ -964,10 +1033,10 @@ async function generatePhotoProject(prompt: string, sourceImage?: string) {
   "paletteColors": ["#hexTop", "#hexMid", "#hexAccent", "#hexHighlight"],
   "sceneArtworkSvg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1280 720'>...layered multi-stop gradient realistic scene with shadows, reflections, hero subject, and atmospheric depth...</svg>"
 }`,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
         },
-      }),
+      },
+      ThinkingLevel.LOW,
       5200,
       'Photo generator timeout'
     );
@@ -1040,16 +1109,16 @@ Requirements:
       ? `Modify and upgrade the existing HTML5 web application according to this instruction: "${prompt}".\n\nExisting HTML:\n${existingHtml.slice(0, 24000)}`
       : prompt;
 
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+    const response = await generateContentWithFailover(
+      ai,
+      {
         contents: userContent,
         config: {
           systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
         },
-      }),
+      },
+      ThinkingLevel.LOW,
       14000,
       'Web app builder timeout'
     );
@@ -1105,9 +1174,9 @@ async function generateReportProject(prompt: string) {
   if (isQuotaCooldownActive()) return fallbackReport();
   try {
     const ai = getAiClient();
-    const res = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+    const res = await generateContentWithFailover(
+      ai,
+      {
         contents: prompt,
         config: {
           systemInstruction: `You are an executive business & technology analyst (${todayStr}). Return ONLY valid JSON:
@@ -1119,10 +1188,10 @@ async function generateReportProject(prompt: string) {
   "sections": [{"heading":"Heading","analysis":"2 sentences","points":["Point 1","Point 2"]}],
   "recommendations": ["Rec 1","Rec 2","Rec 3"]
 }`,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
         },
-      }),
+      },
+      ThinkingLevel.LOW,
       4800,
       'Report generator timeout'
     );
@@ -1148,9 +1217,9 @@ async function generatePosterProject(prompt: string) {
   if (isQuotaCooldownActive()) return fallbackPoster();
   try {
     const ai = getAiClient();
-    const res = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+    const res = await generateContentWithFailover(
+      ai,
+      {
         contents: prompt,
         config: {
           systemInstruction: `You are a commercial graphic designer (${todayStr}). Return ONLY valid JSON:
@@ -1163,10 +1232,10 @@ async function generatePosterProject(prompt: string) {
   "footerNote": "short venue or link",
   "theme": "cyan" | "indigo" | "emerald" | "sunset" | "ivory"
 }`,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
         },
-      }),
+      },
+      ThinkingLevel.LOW,
       4500,
       'Poster generator timeout'
     );
@@ -1581,12 +1650,13 @@ app.post('/api/assf/enhance-prompt', async (req: Request, res: Response) => {
         ? `Keep the enhanced prompt clear and natural for answering in ${language}.`
         : 'Keep the same language as the user draft.';
 
+    const enhancedTarget = resolveActiveModelAndThinking(ThinkingLevel.LOW);
     const resp = await withTimeout(
       ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: enhancedTarget.model,
         contents: `Rewrite and upgrade the user's draft prompt into a crisp, complete, high-precision Full-Power prompt for ASSF v5.0. Preserve the user's exact goal without inventing fake user facts, clarify missing constraints/format/accuracy checks, and weave in relevant Connected App context if helpful. Return ONLY the improved prompt text with no quotes or preamble.\n\nUser Profile Memory: ${memoryLine}${appContext}\n${langInstruction}\n\nDraft Prompt: "${rawPrompt}"`,
         config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          thinkingConfig: { thinkingLevel: enhancedTarget.thinkingLevel },
         },
       }),
       4500,
@@ -1597,7 +1667,7 @@ app.post('/api/assf/enhance-prompt', async (req: Request, res: Response) => {
     return res.json({
       status: 'success',
       enhancedPrompt: enhanced || deterministicEnhance(),
-      mode: 'gemini-4',
+      mode: enhancedTarget.model,
     });
   } catch (err) {
     noteQuotaExhaustedError(err);
@@ -1766,15 +1836,19 @@ Format the output as clean JSON with these fields:
 - quantizedWeightDelta: (object with 2-3 synthetic float weights between -2.0 and 2.0 simulating neural weight updates)`;
 
     const ai = getAiClient();
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `Synthesize an up-to-date edge knowledge update for domain "${domain || (hasUserMem ? 'personalized-user' : 'advanced-tech')}" on ${targetChip || 'edge MCU'}. Requirement: ${requirement}${hasUserMem ? `\nUser Information: ${formattedUserCtx}` : ''}`,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+    const response = await generateContentWithFailover(
+      ai,
+      {
+        contents: `Synthesize an up-to-date edge knowledge update for domain "${domain || (hasUserMem ? 'personalized-user' : 'advanced-tech')}" on ${targetChip || 'edge MCU'}. Requirement: ${requirement}${hasUserMem ? `\nUser Information: ${formattedUserCtx}` : ''}`,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+        },
       },
-    });
+      ThinkingLevel.MEDIUM,
+      8500,
+      'OTA compile timeout'
+    );
 
     const parsed = JSON.parse(response.text || '{}');
     const version = parsed.newVersion || `v5.${otaRepository.length + 1}.0-patch`;
@@ -2158,7 +2232,8 @@ At the very end of your final reply, append this strict JSON block (the app stri
   "photoIntent": { "shouldCreatePhoto": false, "photoPrompt": "" },
   "reportIntent": { "shouldCreateReport": false, "reportPrompt": "" },
   "posterIntent": { "shouldCreatePoster": false, "posterPrompt": "" },
-  "diagramIntent": { "shouldCreateDiagram": false, "diagramPrompt": "" }
+  "diagramIntent": { "shouldCreateDiagram": false, "diagramPrompt": "" },
+  "followUpSuggestions": ["Short next question 1", "Short next question 2", "Short next question 3"]
 }
 <<<END_ASSF_EDGE_DIFF>>>`;
 
@@ -2275,7 +2350,7 @@ At the very end of your final reply, append this strict JSON block (the app stri
   onStatus?.('generating', toolsUsed.length > 0 ? toolsUsed : ['Gemini 4 Streaming']);
 
   const ai = getAiClient();
-  let thinkingLevel = resolveThinkingLevel(effectiveReasoningDepth);
+  let activeSelection = resolveActiveModelAndThinking(resolveThinkingLevel(effectiveReasoningDepth));
   let activeTools = initialToolsList;
   let fullText = '';
   let sources: Array<{ title: string; uri: string }> = [];
@@ -2307,7 +2382,7 @@ At the very end of your final reply, append this strict JSON block (the app stri
     (preDetectedVideo || preDetectedApp || preDetectedPhoto || preDetectedReport || preDetectedPoster || preDetectedDiagram);
 
   let retryCount = 0;
-  const maxRetries = 2;
+  const maxRetries = 3;
   const streamTimeoutMs =
     effectiveReasoningDepth === 'fast'
       ? 7000
@@ -2319,17 +2394,19 @@ At the very end of your final reply, append this strict JSON block (the app stri
 
   const skipSolveGemini = isDirectArtifactFast || isQuotaCooldownActive();
   while (!skipSolveGemini && retryCount <= maxRetries) {
+    const currentModel = activeSelection.model;
+    const currentThinking = activeSelection.thinkingLevel;
     try {
       if (onStreamDelta) {
         // Real-time token streaming path (SSE) across fast/balanced/deep/ultra with Search & URL grounding
         await withTimeout(
           (async () => {
             const stream = await ai.models.generateContentStream({
-              model: 'gemini-4-hydrogen',
+              model: currentModel,
               contents: [{ role: 'user', parts: userParts }],
               config: {
                 systemInstruction,
-                thinkingConfig: { thinkingLevel },
+                thinkingConfig: { thinkingLevel: currentThinking },
                 ...(activeTools.length > 0 ? { tools: activeTools } : {}),
               },
             });
@@ -2369,7 +2446,10 @@ At the very end of your final reply, append this strict JSON block (the app stri
           streamTimeoutMs,
           'Gemini stream timeout'
         );
-        if (fullText) break;
+        if (fullText) {
+          if (currentModel !== 'gemini-4-hydrogen') toolsUsed.push('Gemini Flash Lite Failover');
+          break;
+        }
       } else {
         // Multi-Turn Hybrid Agent Tool Loop (for Deep / Ultra mode OR non-streaming POST /api/assf/solve)
         const contentsHistory: any[] = [{ role: 'user', parts: userParts }];
@@ -2378,11 +2458,11 @@ At the very end of your final reply, append this strict JSON block (the app stri
         for (let step = 0; step < 3; step++) {
           const resp = await withTimeout(
             ai.models.generateContent({
-              model: 'gemini-4-hydrogen',
+              model: currentModel,
               contents: contentsHistory,
               config: {
                 systemInstruction,
-                thinkingConfig: { thinkingLevel },
+                thinkingConfig: { thinkingLevel: currentThinking },
                 ...(activeTools.length > 0 ? { tools: activeTools } : {}),
                 ...(includeHybridFlag ? { toolConfig: { includeServerSideToolInvocations: true } as any } : {}),
               },
@@ -2453,16 +2533,27 @@ At the very end of your final reply, append this strict JSON block (the app stri
           break;
         }
 
-        if (fullText) break;
+        if (fullText) {
+          if (currentModel !== 'gemini-4-hydrogen') toolsUsed.push('Gemini Flash Lite Failover');
+          break;
+        }
       }
     } catch (callErr: any) {
       const hadGroundingTools = activeTools.some((t) => t.googleSearch || t.urlContext);
+      if (noteQuotaExhaustedError(callErr, currentModel)) {
+        if (currentModel === 'gemini-4-hydrogen' && isLiteAvailable()) {
+          activeSelection = { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL };
+          activeTools = activeTools.filter((t) => !t.googleSearch && !t.urlContext);
+          retryCount++;
+          continue;
+        }
+        break;
+      }
       if (hadGroundingTools) {
         noteSearchQuotaExhaustedError(callErr);
-        // Strip grounding tools but preserve HIGH reasoning depth on core Gemini 4
         retryCount++;
-        if (thinkingLevel === ThinkingLevel.XHIGH) {
-          thinkingLevel = ThinkingLevel.HIGH;
+        if (activeSelection.thinkingLevel === ThinkingLevel.XHIGH) {
+          activeSelection = { ...activeSelection, thinkingLevel: ThinkingLevel.HIGH };
         }
         activeTools = activeTools.filter((t) => !t.googleSearch && !t.urlContext);
         if (retryCount <= maxRetries) {
@@ -2470,30 +2561,26 @@ At the very end of your final reply, append this strict JSON block (the app stri
           continue;
         }
       }
-      if (thinkingLevel === ThinkingLevel.XHIGH && retryCount < maxRetries) {
-        // Step down gracefully from XHIGH to HIGH without tripping the global cooldown
+      if (activeSelection.thinkingLevel === ThinkingLevel.XHIGH && retryCount < maxRetries) {
         retryCount++;
-        thinkingLevel = ThinkingLevel.HIGH;
+        activeSelection = { ...activeSelection, thinkingLevel: ThinkingLevel.HIGH };
         activeTools = [];
         await new Promise((r) => setTimeout(r, 120));
         continue;
       }
-      if (noteQuotaExhaustedError(callErr)) {
-        break;
-      }
       retryCount++;
       if (retryCount === 1) {
-        thinkingLevel = ThinkingLevel.MEDIUM;
+        activeSelection = { ...activeSelection, thinkingLevel: currentModel === 'gemini-3.5-flash-lite' ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW };
         activeTools = [];
-      } else if (retryCount === 2) {
-        thinkingLevel = ThinkingLevel.LOW;
+      } else if (retryCount === 2 && isLiteAvailable()) {
+        activeSelection = { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL };
         activeTools = [];
       }
       if (retryCount > maxRetries) {
-        console.info('[ASSF Solve] Upstream busy/timeout; failing over to local engine cleanly.');
+        console.info('[ASSF Solve] Upstream busy/timeout; failing over to open-knowledge & edge engines.');
         break;
       }
-      await new Promise((r) => setTimeout(r, 180));
+      await new Promise((r) => setTimeout(r, 140));
     }
   }
 
@@ -2517,9 +2604,9 @@ At the very end of your final reply, append this strict JSON block (the app stri
           verifiedMathFacts.length > 0
             ? `\nExact ALU Math Ground Truth:\n${verifiedMathFacts.map((m) => `${m.expression} = ${m.result}`).join('\n')}`
             : '';
-        const criticResp = await withTimeout(
-          ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
+        const criticResp = await generateContentWithFailover(
+          ai,
+          {
             contents: `User Request: ${queryPrompt.slice(0, 1200)}${mathGuard}\n\nPass-1 Answer Draft:\n${draftBody.slice(0, 5500)}`,
             config: {
               systemInstruction: `You are a strict Frontier Verification Critic. Audit the Pass-1 Answer Draft for:
@@ -2530,9 +2617,9 @@ If Pass-1 is completely accurate, bug-free, and covers all essential edge cases,
 Otherwise, respond ONLY with a concise markdown section starting with:
 ### Verified Audit & Edge-Case Addendum
 listing only the concrete fixes or missed invariants (max 120 words, zero praise or fluff).`,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
             },
-          }),
+          },
+          ThinkingLevel.MEDIUM,
           7500,
           'Critic verification timeout'
         );
@@ -2664,10 +2751,23 @@ listing only the concrete fixes or missed invariants (max 120 words, zero praise
             }
             if (!openSummary) {
               const ctrl2 = new AbortController();
-              const timer2 = setTimeout(() => ctrl2.abort(), 3000);
+              const timer2 = setTimeout(() => ctrl2.abort(), 3200);
               try {
+                const searchTitleUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanTopic)}&format=json&srlimit=1`;
+                let targetTitle = cleanTopic;
+                const searchRes = await fetch(searchTitleUrl, {
+                  signal: ctrl2.signal,
+                  headers: { 'User-Agent': 'ASSF-AI/5.0' },
+                });
+                if (searchRes.ok) {
+                  const searchJson: any = await searchRes.json();
+                  const hit = searchJson?.query?.search?.[0]?.title;
+                  if (typeof hit === 'string' && hit.trim()) {
+                    targetTitle = hit.trim();
+                  }
+                }
                 const wikiRes = await fetch(
-                  `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(cleanTopic.replace(/\s+/g, '_'))}`,
+                  `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(targetTitle.replace(/\s+/g, '_'))}`,
                   { signal: ctrl2.signal, headers: { 'User-Agent': 'ASSF-AI/5.0' } }
                 );
                 if (wikiRes.ok) {
@@ -2675,7 +2775,7 @@ listing only the concrete fixes or missed invariants (max 120 words, zero praise
                   if (typeof wikiJson?.extract === 'string' && wikiJson.extract.trim()) {
                     openSummary = {
                       summary: wikiJson.extract.trim(),
-                      title: String(wikiJson.title || cleanTopic),
+                      title: String(wikiJson.title || targetTitle),
                       uri: String(wikiJson.content_urls?.desktop?.page || ''),
                     };
                   }
@@ -2785,6 +2885,23 @@ listing only the concrete fixes or missed invariants (max 120 words, zero praise
 
   otaRepository.push(autoPatch);
 
+  const defaultFollowUps: string[] = builtVideo
+    ? ['Extend this video with more scenes', 'Explain this topic step by step', 'Create a 4K poster for it']
+    : builtPhoto
+    ? ['Animate this photo into a live video', 'Regenerate with Neon Night lighting', 'Explain the science behind this scene']
+    : builtApp
+    ? ['Add dark/light theme & extra features', 'Explain the architecture behind it', 'Export or generate a project report']
+    : [
+        `Explain "${queryPrompt.slice(0, 32)}" in deeper step-by-step detail`,
+        `Write a clean Python script for "${queryPrompt.slice(0, 28)}"`,
+        `Create a live visual illustration of "${queryPrompt.slice(0, 28)}"`,
+      ];
+
+  const suggestedFollowUps: string[] =
+    Array.isArray(distilledDiff?.followUpSuggestions) && distilledDiff.followUpSuggestions.length > 0
+      ? distilledDiff.followUpSuggestions.slice(0, 3).map((s: any) => String(s).slice(0, 90))
+      : defaultFollowUps;
+
   const finalResponseObj = {
     status: 'success',
     solution: cleanSolution,
@@ -2795,6 +2912,7 @@ listing only the concrete fixes or missed invariants (max 120 words, zero praise
     reasoningDepth: effectiveReasoningDepth,
     latencyMs: Date.now() - startMs,
     distilledDiff,
+    suggestedFollowUps,
     autoPatch,
     builtApp,
     builtVideo,
@@ -2995,14 +3113,16 @@ Return ONLY valid JSON with exact keys:
         mode === 'report' || mode === 'analytics' || mode === 'website'
           ? ThinkingLevel.HIGH
           : ThinkingLevel.MEDIUM;
+      const sel = resolveActiveModelAndThinking(studioThinking);
+      const enableSearch = withSearch && sel.model === 'gemini-4-hydrogen';
       return await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: sel.model,
         contents: userPrompt,
         config: {
           systemInstruction,
-          thinkingConfig: { thinkingLevel: studioThinking },
-          ...(!withSearch ? { responseMimeType: 'application/json' } : {}),
-          ...(withSearch ? { tools: [{ googleSearch: {} }] } : {}),
+          thinkingConfig: { thinkingLevel: sel.thinkingLevel },
+          ...(!enableSearch ? { responseMimeType: 'application/json' } : {}),
+          ...(enableSearch ? { tools: [{ googleSearch: {} }] } : {}),
         },
       });
     };
@@ -3169,9 +3289,9 @@ app.post('/api/assf/video/extend', async (req: Request, res: Response) => {
 
   try {
     const ai = getAiClient();
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+    const response = await generateContentWithFailover(
+      ai,
+      {
         contents: `Extend the video "${projectTitle}" seamlessly after: (${lastSceneSummary}). Direction: "${extensionPrompt || 'Continue with a dramatic progression and inspiring finale'}". Generate 2 new scenes starting at Scene 0${baseCount + 1}.`,
         config: {
           systemInstruction: `Return ONLY valid JSON:
@@ -3192,10 +3312,10 @@ app.post('/api/assf/video/extend', async (req: Request, res: Response) => {
     }
   ]
 }`,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
         },
-      }),
+      },
+      ThinkingLevel.LOW,
       5500,
       'Video extend timeout'
     );
@@ -3290,21 +3410,25 @@ app.post('/api/assf/video/edit', async (req: Request, res: Response) => {
       })),
     };
 
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+    const response = await generateContentWithFailover(
+      ai,
+      {
         contents: `Current Video Project:\n${JSON.stringify(compactProject)}\n\nEditor Instruction: "${instruction.trim()}"`,
         config: {
-          systemInstruction: `You are ASSF AI Video Editor Pro Copilot, an expert film editor, colorist, and scriptwriter.
+          systemInstruction: `You are ASSF AI Video Editor Pro Copilot, an expert film editor, OpenArt style director, and CapCut effects artist.
 Apply the user's editing instruction cleanly to the provided video project JSON. Preserve scene count unless asked to tighten or adjust pacing.
 Allowed aspectRatio: "16:9" | "9:16" | "1:1"
 Allowed mood: "cinematic" | "upbeat" | "ambient" | "cyber" | "inspiring"
 Allowed colorGrade: "natural" | "kodak-film" | "teal-orange" | "noir-contrast" | "warm-sunset" | "cyber-neon"
 Allowed hudMode: "cinema" | "editorial" | "clean"
+Allowed artStyle: "photoreal-cinema" | "anime-ghibli" | "cyberpunk-3d" | "pixar-3d" | "watercolor-ink" | "pixel-synth"
 Allowed palette: "cyan" | "emerald" | "amber" | "violet" | "rose" | "gold"
 Allowed visualStyle: "orbits" | "wave" | "bars" | "grid" | "particles" | "rocket" | "aurora" | "cosmos" | "cityscape" | "neural"
 Allowed cameraMotion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "ken-burns"
 Allowed transition: "dissolve" | "cut" | "fade-black" | "slide-left" | "zoom-blur"
+Allowed videoFx: "none" | "glitch-rgb" | "vhs-retro" | "flash-beat" | "light-leak" | "shake-impact" | "blur-glow"
+Allowed textAnimation: "fade-up" | "typewriter" | "pop-bounce" | "glitch-flicker" | "karaoke"
+Allowed captionPosition: "bottom" | "center" | "top-banner" | "neon-box"
 Allowed animatedSubject: "auto" | "car" | "rocket" | "astronaut" | "plane" | "drone" | "whale" | "runner" | "birds" | "robot" | "earth-orbit" | "product-hero" | "neural-core" | "waterfall" | "train" | "lion-cat" | "dragon" | "fireworks" | "volcano" | "dancer" | "custom-svg" | "none"
 Allowed weatherFx: "none" | "rain" | "snow" | "embers" | "stars" | "pollen" | "speedlines"
 Allowed timeOfDay: "auto" | "sunrise" | "day" | "golden-hour" | "sunset" | "night"
@@ -3317,6 +3441,7 @@ Return ONLY valid JSON matching:
   "mood": "cinematic",
   "colorGrade": "kodak-film",
   "hudMode": "cinema",
+  "artStyle": "photoreal-cinema",
   "fps": 30,
   "colorSettings": { "brightness": 100, "contrast": 104, "saturation": 108, "warmth": 0, "grain": 38, "vignette": 48, "atmosphere": 100 },
   "regenerateArtworkIndices": [0],
@@ -3338,14 +3463,18 @@ Return ONLY valid JSON matching:
       "parallaxDepth": 1.2,
       "transition": "dissolve",
       "transitionSec": 0.55,
+      "videoFx": "none",
+      "textAnimation": "fade-up",
+      "captionPosition": "bottom",
+      "clipSpeed": 1.0,
       "motionIntensity": 1.0
     }
   ]
 }`,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
         },
-      }),
+      },
+      ThinkingLevel.LOW,
       8500,
       'Video editor copilot timeout'
     );
@@ -3393,6 +3522,11 @@ Return ONLY valid JSON matching:
       : null;
 
     const incomingScenes = Array.isArray(parsed?.scenes) && parsed.scenes.length > 0 ? parsed.scenes : project.scenes;
+    const validFx = new Set(['none', 'glitch-rgb', 'vhs-retro', 'flash-beat', 'light-leak', 'shake-impact', 'blur-glow']);
+    const validTextAnim = new Set(['fade-up', 'typewriter', 'pop-bounce', 'glitch-flicker', 'karaoke']);
+    const validCapPos = new Set(['bottom', 'center', 'top-banner', 'neon-box']);
+    const validArtStyles = new Set(['photoreal-cinema', 'anime-ghibli', 'cyberpunk-3d', 'pixar-3d', 'watercolor-ink', 'pixel-synth']);
+
     const mergedScenes = incomingScenes.map((sc: any, i: number) => {
       const orig = project.scenes[i] || project.scenes[0] || {};
       const pal = validPalettes.has(sc?.palette) ? sc.palette : orig.palette || 'cyan';
@@ -3438,6 +3572,10 @@ Return ONLY valid JSON matching:
         parallaxDepth: clamp(sc?.parallaxDepth, 0.4, 2.0, orig.parallaxDepth ?? 1.2),
         transition: validTrans.has(sc?.transition) ? sc.transition : orig.transition || 'dissolve',
         transitionSec: clamp(sc?.transitionSec, 0.2, 1.2, orig.transitionSec ?? 0.55),
+        videoFx: validFx.has(sc?.videoFx) ? sc.videoFx : orig.videoFx || 'none',
+        textAnimation: validTextAnim.has(sc?.textAnimation) ? sc.textAnimation : orig.textAnimation || 'fade-up',
+        captionPosition: validCapPos.has(sc?.captionPosition) ? sc.captionPosition : orig.captionPosition || 'bottom',
+        clipSpeed: clamp(sc?.clipSpeed, 0.5, 2.0, orig.clipSpeed ?? 1.0),
         motionIntensity: clamp(sc?.motionIntensity, 0.3, 2.0, orig.motionIntensity ?? 1.0),
         ...(sceneArtworkSvg ? { sceneArtworkSvg } : {}),
       };
@@ -3463,6 +3601,7 @@ Return ONLY valid JSON matching:
         mood: validMoods.has(parsed?.mood) ? parsed.mood : project.mood || 'cinematic',
         colorGrade: validGrades.has(parsed?.colorGrade) ? parsed.colorGrade : project.colorGrade || 'kodak-film',
         hudMode: validHuds.has(parsed?.hudMode) ? parsed.hudMode : project.hudMode || 'cinema',
+        artStyle: validArtStyles.has(parsed?.artStyle) ? parsed.artStyle : project.artStyle || 'photoreal-cinema',
         fps: detectedFps,
         colorSettings: {
           brightness: clamp(cs.brightness, 70, 130, origCs.brightness ?? 100),
@@ -3511,16 +3650,50 @@ Return ONLY valid JSON matching:
       ? detectServerTimeOfDay(instruction)
       : undefined;
 
+    const nextFx = /\b(glitch\s*(?:fx|effect|rgb)|rgb\s*split)\b/.test(lower)
+      ? 'glitch-rgb'
+      : /\b(vhs|90s\s*tape|camcorder)\b/.test(lower)
+      ? 'vhs-retro'
+      : /\b(light\s*leak|film\s*burn)\b/.test(lower)
+      ? 'light-leak'
+      : /\b(strobe|beat\s*flash)\b/.test(lower)
+      ? 'flash-beat'
+      : /\b(impact\s*shake|camera\s*shake)\b/.test(lower)
+      ? 'shake-impact'
+      : /\b(bloom|dreamy)\b/.test(lower)
+      ? 'blur-glow'
+      : undefined;
+    const nextArtStyle = /\b(anime|ghibli)\b/.test(lower)
+      ? 'anime-ghibli'
+      : /\b(cyberpunk|3d render|octane)\b/.test(lower)
+      ? 'cyberpunk-3d'
+      : /\b(pixar|stylized 3d)\b/.test(lower)
+      ? 'pixar-3d'
+      : /\b(watercolor|ink)\b/.test(lower)
+      ? 'watercolor-ink'
+      : /\b(pixel|arcade)\b/.test(lower)
+      ? 'pixel-synth'
+      : undefined;
+    const nextTextAnim = /\b(karaoke|word\s*highlight)\b/.test(lower)
+      ? 'karaoke'
+      : /\b(typewriter)\b/.test(lower)
+      ? 'typewriter'
+      : /\b(pop|bounce)\b/.test(lower)
+      ? 'pop-bounce'
+      : undefined;
+    const isBeatSync = /\b(beat\s*sync|viral\s*hook|sync\s*cuts)\b/.test(lower);
+
     res.json({
       status: 'success',
       summary: hasSubjectCmd
         ? `Updated animated subject to ${offlineCmd.subjectLabel}, grade & FPS.`
-        : 'Applied AI animation, weather, FPS & grade directives.',
+        : 'Applied OpenArt Style, CapCut FX, FPS & pacing directives.',
       project: {
         ...project,
         aspectRatio: nextAspect,
         colorGrade: nextGrade,
-        fps: nextFps,
+        ...(nextArtStyle ? { artStyle: nextArtStyle } : {}),
+        fps: isBeatSync ? 60 : nextFps,
         scenes: project.scenes.map((sc: any, i: number) => ({
           ...sc,
           ...(nextActor ? { animatedSubject: nextActor } : {}),
@@ -3533,7 +3706,12 @@ Return ONLY valid JSON matching:
             : {}),
           ...(nextWeather ? { weatherFx: nextWeather } : {}),
           ...(nextTime ? { timeOfDay: nextTime } : {}),
-          ...(/\b(fast|punchy|quick|action|reel)\b/.test(lower)
+          ...(nextFx ? { videoFx: nextFx } : {}),
+          ...(nextArtStyle ? { artStyle: nextArtStyle } : {}),
+          ...(nextTextAnim ? { textAnimation: nextTextAnim, captionPosition: nextTextAnim === 'karaoke' ? 'center' : sc.captionPosition || 'bottom' } : {}),
+          ...(isBeatSync
+            ? { durationSec: 2.5, transition: i === 0 ? 'dissolve' : 'zoom-blur', transitionSec: 0.3, motionIntensity: 1.35 }
+            : /\b(fast|punchy|quick|action|reel)\b/.test(lower)
             ? { durationSec: Math.max(2.5, (sc.durationSec || 4) * 0.75), transition: 'zoom-blur', motionIntensity: 1.45 }
             : {}),
         })),
@@ -3860,34 +4038,71 @@ Interaction event type: ${String(actionType || 'chat')}`;
       ? `${recentTurns}\nUser: ${message}`
       : `User: ${message}`;
 
-    const response = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: fullPrompt,
-        config: {
-          systemInstruction: systemPrompt,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: { type: Type.STRING },
-              detectedLang: { type: Type.STRING },
-              expression: {
-                type: Type.STRING,
-                enum: ['happy', 'innocent', 'laughing', 'thinking', 'angry', 'sad', 'tickled', 'sleeping', 'glitch'],
+    let response: any = null;
+    let juniorTarget = resolveActiveModelAndThinking(ThinkingLevel.LOW);
+    try {
+      response = await withTimeout(
+        ai.models.generateContent({
+          model: juniorTarget.model,
+          contents: fullPrompt,
+          config: {
+            systemInstruction: systemPrompt,
+            responseMimeType: 'application/json',
+            thinkingConfig: { thinkingLevel: juniorTarget.thinkingLevel },
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                reply: { type: Type.STRING },
+                detectedLang: { type: Type.STRING },
+                expression: {
+                  type: Type.STRING,
+                  enum: ['happy', 'innocent', 'laughing', 'thinking', 'angry', 'sad', 'tickled', 'sleeping', 'glitch'],
+                },
+                shouldLaugh: { type: Type.BOOLEAN },
               },
-              shouldLaugh: { type: Type.BOOLEAN },
+              required: ['reply', 'detectedLang', 'expression', 'shouldLaugh'],
             },
-            required: ['reply', 'detectedLang', 'expression', 'shouldLaugh'],
           },
-          temperature: 0.85,
-        },
-      }),
-      12000,
-      'Junior ASSF companion timeout'
-    );
+        }),
+        10000,
+        'Junior ASSF companion timeout'
+      );
+    } catch (primaryErr) {
+      noteQuotaExhaustedError(primaryErr, juniorTarget.model);
+      if (juniorTarget.model === 'gemini-4-hydrogen' && isLiteAvailable()) {
+        juniorTarget = { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL };
+        response = await withTimeout(
+          ai.models.generateContent({
+            model: juniorTarget.model,
+            contents: fullPrompt,
+            config: {
+              systemInstruction: systemPrompt,
+              responseMimeType: 'application/json',
+              thinkingConfig: { thinkingLevel: juniorTarget.thinkingLevel },
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  reply: { type: Type.STRING },
+                  detectedLang: { type: Type.STRING },
+                  expression: {
+                    type: Type.STRING,
+                    enum: ['happy', 'innocent', 'laughing', 'thinking', 'angry', 'sad', 'tickled', 'sleeping', 'glitch'],
+                  },
+                  shouldLaugh: { type: Type.BOOLEAN },
+                },
+                required: ['reply', 'detectedLang', 'expression', 'shouldLaugh'],
+              },
+            },
+          }),
+          10000,
+          'Junior ASSF companion lite timeout'
+        );
+      } else {
+        throw primaryErr;
+      }
+    }
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = JSON.parse(response?.text || '{}');
     const finalReply =
       typeof parsed.reply === 'string' && parsed.reply.trim()
         ? parsed.reply.trim()
@@ -3913,7 +4128,8 @@ Interaction event type: ${String(actionType || 'chat')}`;
         : 'happy',
       shouldLaugh: Boolean(parsed.shouldLaugh),
     });
-  } catch {
+  } catch (err) {
+    noteQuotaExhaustedError(err);
     return res.json(inferCompanionFallback(message, String(actionType || 'chat')));
   }
 });

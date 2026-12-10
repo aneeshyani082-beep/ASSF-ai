@@ -1,15 +1,20 @@
 import {
   BuiltPhotoProject,
   BuiltVideoProject,
+  OpenArtStylePack,
   VideoActorType,
   VideoAspectRatio,
   VideoCameraMotion,
+  VideoCaptionPosition,
   VideoColorGrade,
   VideoColorSettings,
+  VideoFxType,
   VideoHudMode,
   VideoMood,
   VideoPalette,
   VideoScene,
+  VideoStickerBadge,
+  VideoTextAnimation,
   VideoTimeOfDay,
   VideoTransition,
   VideoVisualStyle,
@@ -191,6 +196,132 @@ export function buildExtendedOfflineScenes(
       sceneArtworkSvg: composeVideoBackgroundSvg(focus, '#facc15', n2),
     },
   ];
+}
+
+export const OPENART_STYLE_PACKS: Array<{
+  id: OpenArtStylePack;
+  label: string;
+  desc: string;
+  grade: VideoColorGrade;
+}> = [
+  { id: 'photoreal-cinema', label: 'Photoreal Cinema', desc: 'Anamorphic 35mm realism & shallow depth', grade: 'kodak-film' },
+  { id: 'anime-ghibli', label: 'Anime Studio', desc: 'Painterly cel-shaded skies & luminous bloom', grade: 'warm-sunset' },
+  { id: 'cyberpunk-3d', label: 'Cyberpunk 3D', desc: 'Octane neon rim lights & volumetric fog', grade: 'cyber-neon' },
+  { id: 'pixar-3d', label: 'Stylized 3D', desc: 'Vivid glossy surfaces & playful subsurface bounce', grade: 'teal-orange' },
+  { id: 'watercolor-ink', label: 'Watercolor Ink', desc: 'Textured paper grain & expressive pigment wash', grade: 'natural' },
+  { id: 'pixel-synth', label: 'Retro Arcade', desc: 'CRT scanlines & electric synthwave contrast', grade: 'cyber-neon' },
+];
+
+export function enhanceOpenArtDirectorPrompt(
+  rawPrompt: string,
+  artStyle: OpenArtStylePack = 'photoreal-cinema'
+): string {
+  const clean = rawPrompt.trim() || 'Futuristic electric sports car driving through rain';
+  const styleDescMap: Record<OpenArtStylePack, string> = {
+    'photoreal-cinema': 'shot on 35mm anamorphic lens, golden-hour volumetric god rays, crisp bokeh depth',
+    'anime-ghibli': 'hand-painted Studio Ghibli anime scenery, luminous cumulonimbus clouds, cel-shaded motion',
+    'cyberpunk-3d': 'Unreal Engine 5 cyberpunk ray-traced neon reflections, holographic rain mist, 60fps tracking',
+    'pixar-3d': 'stylized 3D feature animation, glossy rim lighting, vibrant subsurface color scatter',
+    'watercolor-ink': 'expressive watercolor pigment washes with fine ink contours and textured ivory grain',
+    'pixel-synth': 'retro synthwave arcade aesthetics, neon horizon grid, chromatic light trails',
+  };
+  const suffix = styleDescMap[artStyle] || styleDescMap['photoreal-cinema'];
+  if (clean.toLowerCase().includes(suffix.slice(0, 14).toLowerCase())) {
+    return clean;
+  }
+  return `${clean}, ${suffix}, dynamic Steadicam choreography`;
+}
+
+export function regenerateClipVisual(
+  scene: VideoScene,
+  projectTitle: string,
+  sceneIdx: number,
+  artStyle?: OpenArtStylePack
+): Partial<VideoScene> {
+  const nextSeed = (scene.visualSeed || 1) + 1;
+  const palettes: VideoPalette[] = ['cyan', 'emerald', 'violet', 'amber', 'rose', 'gold'];
+  const cams: VideoCameraMotion[] = ['zoom-in', 'pan-right', 'ken-burns', 'zoom-out', 'pan-left'];
+  const resolvedStyle = artStyle || scene.artStyle || 'photoreal-cinema';
+  const nextPalette = resolvedStyle === 'cyberpunk-3d'
+    ? (['cyan', 'violet', 'rose'][nextSeed % 3] as VideoPalette)
+    : resolvedStyle === 'anime-ghibli'
+    ? (['amber', 'emerald', 'cyan'][nextSeed % 3] as VideoPalette)
+    : palettes[(sceneIdx + nextSeed) % palettes.length];
+  const accent = VIDEO_PALETTES[nextPalette]?.[2] || '#22d3ee';
+  const seedTopic = `${projectTitle} ${scene.headline} ${scene.caption} variant ${nextSeed}`;
+  return {
+    artStyle: resolvedStyle,
+    visualSeed: nextSeed,
+    palette: nextPalette,
+    cameraMotion: cams[(sceneIdx + nextSeed) % cams.length],
+    sceneArtworkSvg: composeVideoBackgroundSvg(seedTopic, accent, sceneIdx + nextSeed + 1),
+    ...(scene.animatedSubject === 'custom-svg' || scene.actorSvg
+      ? { actorSvg: composeVideoCustomActorSvg(seedTopic, accent, sceneIdx + nextSeed + 1) }
+      : {}),
+  };
+}
+
+export function applyBeatSyncToProject(
+  project: BuiltVideoProject,
+  beatDurationSec = 2.5
+): BuiltVideoProject {
+  const clampedBeat = Math.max(2, Math.min(5, beatDurationSec));
+  const cuts: VideoTransition[] = ['zoom-blur', 'cut', 'slide-left', 'dissolve'];
+  return {
+    ...project,
+    autoBeatSync: true,
+    fps: 60,
+    scenes: project.scenes.map((sc, idx) => ({
+      ...sc,
+      durationSec: clampedBeat,
+      transition: idx === 0 ? 'dissolve' : cuts[idx % cuts.length],
+      transitionSec: 0.3,
+      motionIntensity: Math.max(1.25, sc.motionIntensity ?? 1.25),
+      videoFx: sc.videoFx && sc.videoFx !== 'none' ? sc.videoFx : idx % 2 === 1 ? 'flash-beat' : 'none',
+    })),
+  };
+}
+
+export function buildViralHookVideoProject(
+  topic: string,
+  artStyle: OpenArtStylePack = 'cyberpunk-3d',
+  sourceImage?: string
+): BuiltVideoProject {
+  const cleanTopic = topic.trim() || 'Next-Gen AI Creation';
+  const analyzed = analyzeMediaPrompt(cleanTopic);
+  const pack = OPENART_STYLE_PACKS.find((p) => p.id === artStyle) || OPENART_STYLE_PACKS[2];
+  const labels = ['THE HOOK', 'THE TWIST', 'THE REVEAL', 'CALL TO ACTION'];
+  const fxCycle: VideoFxType[] = ['flash-beat', 'glitch-rgb', 'light-leak', 'blur-glow'];
+  const badges: VideoStickerBadge[] = ['VIRAL', 'NEW', 'PRO', 'SUBSCRIBE'];
+  const baseScenes = buildStoryAccurateVideoScenes(analyzed.cleanPrompt, sourceImage);
+  return {
+    title: `${analyzed.titleCase} · Viral Reel`,
+    aspectRatio: '9:16',
+    mood: 'upbeat',
+    colorGrade: pack.grade,
+    hudMode: 'editorial',
+    artStyle,
+    styleLock: true,
+    autoBeatSync: true,
+    fps: 60,
+    musicVolume: 0.8,
+    directorNotes: `OpenArt ${pack.label} + CapCut Viral Beat-Sync Hook`,
+    ...(sourceImage ? { sourceImage } : {}),
+    scenes: baseScenes.map((sc, i) => ({
+      ...sc,
+      durationSec: 2.5,
+      metricBadge: labels[i % labels.length],
+      videoFx: fxCycle[i % fxCycle.length],
+      textAnimation: 'karaoke',
+      captionPosition: 'center',
+      stickerBadge: badges[i % badges.length],
+      clipSpeed: i === 1 ? 1.25 : 1.0,
+      artStyle,
+      transition: i === 0 ? 'dissolve' : 'zoom-blur',
+      transitionSec: 0.32,
+      motionIntensity: 1.35,
+    })),
+  };
 }
 
 // Cached rasterized SVG / source photo assets with bounded LRU eviction so 30/60fps playback stays silky smooth
@@ -1794,6 +1925,290 @@ function applyColorGradeAndOpticalFinish(
   }
 }
 
+function applyOpenArtStylePostPass(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  artStyle: OpenArtStylePack,
+  accent: string,
+  elapsedSec: number
+) {
+  if (!artStyle || artStyle === 'photoreal-cinema') return;
+  ctx.save();
+  if (artStyle === 'anime-ghibli') {
+    ctx.globalCompositeOperation = 'screen';
+    const skyBloom = ctx.createLinearGradient(0, 0, w, h * 0.65);
+    skyBloom.addColorStop(0, 'rgba(125, 211, 252, 0.14)');
+    skyBloom.addColorStop(0.55, 'rgba(253, 224, 71, 0.08)');
+    skyBloom.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = skyBloom;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.5)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, w - 4, h - 4);
+  } else if (artStyle === 'cyberpunk-3d') {
+    ctx.globalCompositeOperation = 'screen';
+    const neonWash = ctx.createLinearGradient(0, 0, w, h);
+    neonWash.addColorStop(0, 'rgba(34, 211, 238, 0.16)');
+    neonWash.addColorStop(0.5, 'rgba(236, 72, 153, 0.12)');
+    neonWash.addColorStop(1, 'rgba(168, 85, 247, 0.18)');
+    ctx.fillStyle = neonWash;
+    ctx.fillRect(0, 0, w, h);
+  } else if (artStyle === 'pixar-3d') {
+    ctx.globalCompositeOperation = 'soft-light';
+    const rim = ctx.createRadialGradient(w * 0.5, h * 0.35, w * 0.08, w * 0.5, h * 0.5, w * 0.68);
+    rim.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+    rim.addColorStop(1, 'rgba(14, 165, 233, 0.12)');
+    ctx.fillStyle = rim;
+    ctx.fillRect(0, 0, w, h);
+  } else if (artStyle === 'watercolor-ink') {
+    ctx.globalCompositeOperation = 'soft-light';
+    ctx.fillStyle = 'rgba(254, 243, 199, 0.22)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'multiply';
+    const wash = ctx.createLinearGradient(0, 0, w, h);
+    wash.addColorStop(0, 'rgba(226, 232, 240, 0.12)');
+    wash.addColorStop(1, 'rgba(203, 213, 225, 0.18)');
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, w, h);
+  } else if (artStyle === 'pixel-synth') {
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.16)';
+    for (let y = 0; y < h; y += 5) {
+      ctx.fillRect(0, y, w, 2);
+    }
+    ctx.globalCompositeOperation = 'screen';
+    ctx.fillStyle = accent;
+    ctx.globalAlpha = 0.06 + 0.02 * Math.sin(elapsedSec * 4);
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.restore();
+}
+
+function applyCapCutVideoFx(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  fx: VideoFxType,
+  accent: string,
+  elapsedSec: number,
+  sceneLocal: number
+) {
+  if (!fx || fx === 'none') return;
+  ctx.save();
+  if (fx === 'glitch-rgb') {
+    const jitter = Math.sin(elapsedSec * 29) * 9;
+    ctx.globalCompositeOperation = 'screen';
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.18)';
+    ctx.fillRect(jitter, h * 0.18, w, 12);
+    ctx.fillRect(-jitter, h * 0.64, w, 16);
+    ctx.fillStyle = 'rgba(244, 63, 94, 0.22)';
+    ctx.fillRect(-jitter * 1.4, h * 0.42, w, 10);
+    ctx.fillRect(jitter * 1.2, h * 0.81, w, 8);
+    if (ctx.canvas && Math.sin(elapsedSec * 19) > 0.35) {
+      ctx.globalAlpha = 0.28;
+      ctx.drawImage(ctx.canvas, jitter, 0, w, h);
+    }
+  } else if (fx === 'vhs-retro') {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+    for (let y = 0; y < h; y += 4) {
+      ctx.fillRect(0, y, w, 1.5);
+    }
+    const barY = ((elapsedSec * 140) % (h + 60)) - 30;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.fillRect(0, barY, w, 16);
+    ctx.fillStyle = 'rgba(244, 63, 94, 0.9)';
+    ctx.beginPath();
+    ctx.arc(w - 86, 28, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 12px monospace';
+    ctx.fillText(`REC 00:${Math.floor(elapsedSec).toString().padStart(2, '0')}`, w - 74, 32);
+  } else if (fx === 'flash-beat') {
+    const beatCycle = (elapsedSec * 2.0) % 1;
+    if (beatCycle < 0.18) {
+      const alpha = (1 - beatCycle / 0.18) * 0.34;
+      ctx.globalCompositeOperation = 'screen';
+      ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+  } else if (fx === 'light-leak') {
+    ctx.globalCompositeOperation = 'screen';
+    const cx = w * (0.15 + 0.7 * (0.5 + 0.5 * Math.sin(elapsedSec * 1.1)));
+    const cy = h * (0.2 + 0.3 * Math.cos(elapsedSec * 0.8));
+    const g = ctx.createRadialGradient(cx, cy, 10, cx, cy, w * 0.55);
+    g.addColorStop(0, 'rgba(251, 146, 60, 0.38)');
+    g.addColorStop(0.45, 'rgba(244, 63, 94, 0.2)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  } else if (fx === 'shake-impact') {
+    if (ctx.canvas) {
+      const decay = Math.max(0.25, 1 - sceneLocal / 2.5);
+      const sx = Math.sin(elapsedSec * 42) * 5 * decay;
+      const sy = Math.cos(elapsedSec * 37) * 4 * decay;
+      ctx.drawImage(ctx.canvas, sx, sy, w, h);
+    }
+  } else if (fx === 'blur-glow') {
+    if (ctx.canvas) {
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.25;
+      ctx.filter = 'blur(8px)';
+      ctx.drawImage(ctx.canvas, 0, 0, w, h);
+      ctx.filter = 'none';
+    }
+  }
+  if (fx !== 'vhs-retro') {
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = 0.04;
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.restore();
+}
+
+function drawKineticSubtitles(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  text: string,
+  t: number,
+  sceneLocal: number,
+  scaleFactor: number,
+  accent: string,
+  animation: VideoTextAnimation = 'fade-up',
+  position: VideoCaptionPosition = 'bottom',
+  hudMode: VideoHudMode = 'cinema',
+  aspect: VideoAspectRatio = '16:9'
+) {
+  const cleanText = text.trim().slice(0, 96);
+  if (!cleanText) return;
+
+  const barOffset = hudMode === 'cinema' ? (aspect === '16:9' ? Math.round(h * 0.068) : Math.round(h * 0.045)) : 0;
+  let sy = h - barOffset - Math.round(48 * scaleFactor);
+  if (position === 'center') sy = Math.round(h * 0.5 - 18 * scaleFactor);
+  else if (position === 'top-banner') sy = barOffset + Math.round(28 * scaleFactor);
+  else if (hudMode === 'editorial') sy = h - Math.round(74 * scaleFactor);
+
+  ctx.save();
+  let revealText = cleanText;
+  let yOffset = 0;
+  let scale = 1;
+  let alpha = 1;
+  let glitchShift = 0;
+
+  if (animation === 'fade-up') {
+    const p = Math.min(1, sceneLocal / 0.35);
+    alpha = p;
+    yOffset = (1 - p) * 12 * scaleFactor;
+  } else if (animation === 'typewriter') {
+    const charCount = Math.max(1, Math.ceil(cleanText.length * Math.min(1, t * 1.45)));
+    revealText = cleanText.slice(0, charCount) + (charCount < cleanText.length ? '▌' : '');
+  } else if (animation === 'pop-bounce') {
+    const p = Math.min(1, sceneLocal / 0.28);
+    scale = p < 0.7 ? 0.6 + (p / 0.7) * 0.52 : 1.12 - ((p - 0.7) / 0.3) * 0.12;
+  } else if (animation === 'glitch-flicker') {
+    glitchShift = sceneLocal < 0.65 ? Math.sin(sceneLocal * 55) * 4 * scaleFactor : 0;
+  }
+
+  const subFont = Math.round((position === 'center' ? 20 : 16) * scaleFactor);
+  ctx.font = `700 ${subFont}px system-ui, -apple-system, sans-serif`;
+  const boxPad = Math.round(36 * scaleFactor);
+  const measured = ctx.measureText(revealText).width;
+  const tw = Math.min(w - Math.round(44 * scaleFactor), measured + boxPad);
+  const bh = Math.round((position === 'center' ? 42 : 36) * scaleFactor);
+
+  ctx.globalAlpha = alpha;
+  ctx.translate(w / 2 + glitchShift, sy + bh / 2 + yOffset);
+  ctx.scale(scale, scale);
+
+  ctx.fillStyle = position === 'neon-box' ? 'rgba(8, 15, 36, 0.88)' : 'rgba(2, 6, 23, 0.78)';
+  ctx.beginPath();
+  ctx.roundRect(-tw / 2, -bh / 2, tw, bh, position === 'neon-box' ? 10 : 7);
+  ctx.fill();
+
+  if (position === 'neon-box' || animation === 'karaoke') {
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = Math.max(1.5, 2 * scaleFactor);
+    ctx.stroke();
+  }
+
+  if (animation === 'karaoke') {
+    const words = cleanText.split(/\s+/).filter(Boolean);
+    const activeWordIdx = Math.min(words.length - 1, Math.floor(t * words.length * 1.08));
+    let totalWordW = 0;
+    const spaceW = ctx.measureText(' ').width;
+    const widths = words.map((wd) => ctx.measureText(wd).width);
+    totalWordW = widths.reduce((a, b) => a + b, 0) + Math.max(0, words.length - 1) * spaceW;
+    const maxW = tw - 18;
+    const drawScale = totalWordW > maxW ? maxW / totalWordW : 1;
+    let cursorX = -(Math.min(totalWordW, maxW)) / 2;
+    ctx.textAlign = 'left';
+    words.forEach((wd, wi) => {
+      const wdW = widths[wi] * drawScale;
+      if (wi === activeWordIdx) {
+        ctx.fillStyle = accent;
+        ctx.fillRect(cursorX - 3, -bh * 0.34, wdW + 6, bh * 0.68);
+        ctx.fillStyle = '#020617';
+      } else {
+        ctx.fillStyle = wi < activeWordIdx ? '#e2e8f0' : '#94a3b8';
+      }
+      ctx.fillText(wd, cursorX, Math.round(subFont * 0.35), wdW + 2);
+      cursorX += wdW + spaceW * drawScale;
+    });
+  } else {
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.fillText(revealText, 0, Math.round(subFont * 0.35), tw - 16);
+  }
+  ctx.restore();
+}
+
+function drawStickerBadge(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  badge: VideoStickerBadge,
+  accent: string,
+  scaleFactor: number,
+  elapsedSec: number,
+  hudMode: VideoHudMode,
+  aspect: VideoAspectRatio
+) {
+  if (!badge || badge === 'none') return;
+  const labels: Record<Exclude<VideoStickerBadge, 'none'>, string> = {
+    LIVE: '● LIVE',
+    SUBSCRIBE: '★ SUBSCRIBE',
+    '2026': '2026 PRO',
+    NEW: '✦ NEW DROP',
+    PRO: 'PRO STUDIO',
+    VIRAL: '⚡ VIRAL CUT',
+  };
+  const label = labels[badge];
+  if (!label) return;
+  const barOffset = hudMode === 'cinema' ? (aspect === '16:9' ? Math.round(h * 0.075) : Math.round(h * 0.05)) : 16;
+  ctx.save();
+  const pulse = 1 + 0.03 * Math.sin(elapsedSec * 5.2);
+  ctx.font = `800 ${Math.round(12 * scaleFactor)}px system-ui, sans-serif`;
+  const bw = ctx.measureText(label).width + Math.round(22 * scaleFactor);
+  const bh = Math.round(26 * scaleFactor);
+  const bx = w - bw - Math.round(24 * scaleFactor);
+  const by = barOffset + Math.round(12 * scaleFactor);
+  ctx.translate(bx + bw / 2, by + bh / 2);
+  ctx.scale(pulse, pulse);
+  ctx.fillStyle = badge === 'LIVE' || badge === 'VIRAL' ? '#e11d48' : 'rgba(2, 6, 23, 0.85)';
+  ctx.beginPath();
+  ctx.roundRect(-bw / 2, -bh / 2, bw, bh, 6);
+  ctx.fill();
+  ctx.strokeStyle = badge === 'LIVE' || badge === 'VIRAL' ? '#fda4af' : accent;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, 0, Math.round(4.5 * scaleFactor));
+  ctx.restore();
+}
+
 export function getSceneAtTime(
   scenes: VideoScene[],
   elapsedSec: number
@@ -1840,6 +2255,8 @@ export function renderVideoSceneFrame(
   const { sceneIdx, sceneLocal, scene } = getSceneAtTime(scenes, elapsedSec);
   const dur = Math.max(2, scene.durationSec || 4);
   const t = Math.min(1, Math.max(0, sceneLocal / dur));
+  const clipSpeed = Math.max(0.5, Math.min(2.0, scene.clipSpeed ?? 1.0));
+  const motionElapsed = elapsedSec * clipSpeed;
   const topicJoined = `${project.title} ${scene.headline} ${scene.caption}`;
 
   const [bgA, bgB, accent] = VIDEO_PALETTES[scene.palette] || VIDEO_PALETTES.cyan;
@@ -1848,11 +2265,11 @@ export function renderVideoSceneFrame(
       ? scene.timeOfDay
       : detectTimeOfDayFromPrompt(topicJoined);
   const parallaxDepth = Math.max(0.4, Math.min(2.0, scene.parallaxDepth ?? 1.1));
-  const incomingMotion = scene.motionIntensity ?? 1.0;
+  const incomingMotion = (scene.motionIntensity ?? 1.0) * clipSpeed;
   const parallaxShift = Math.sin(t * Math.PI) * 32 * parallaxDepth;
 
   // Layer 1: Dynamic Time-of-Day Celestial Sky Dome
-  drawTimeOfDaySky(ctx, w, h, resolvedTimeOfDay, bgA, bgB, accent, elapsedSec, t, parallaxShift);
+  drawTimeOfDaySky(ctx, w, h, resolvedTimeOfDay, bgA, bgB, accent, motionElapsed, t, parallaxShift);
 
   // Configurable shot cut / transition engine
   const transitionType: VideoTransition = scene.transition || 'dissolve';
@@ -2054,7 +2471,7 @@ export function renderVideoSceneFrame(
   // Layer 5: Dynamic Weather Particles + Volumetric God-Rays & Atmosphere
   const resolvedWeather: VideoWeatherType =
     scene.weatherFx || detectWeatherFromPrompt(topicJoined);
-  drawWeatherParticles(ctx, w, h, resolvedWeather, accent, elapsedSec, incomingMotion);
+  drawWeatherParticles(ctx, w, h, resolvedWeather, accent, motionElapsed, incomingMotion);
 
   if (colorSettings.atmosphere > 0) {
     ctx.save();
@@ -2064,27 +2481,39 @@ export function renderVideoSceneFrame(
       w,
       h,
       accent,
-      elapsedSec,
+      motionElapsed,
       scene.visualStyle || 'aurora',
       topicJoined
     );
     ctx.restore();
   }
 
-  // Layer 6: Optical color grade, film grain & camera vignette
-  applyColorGradeAndOpticalFinish(ctx, w, h, colorGrade, elapsedSec, colorSettings);
+  // Layer 6: Optical color grade, film grain, OpenArt Art Style & CapCut Video FX
+  applyColorGradeAndOpticalFinish(ctx, w, h, colorGrade, motionElapsed, colorSettings);
+  applyOpenArtStylePostPass(ctx, w, h, scene.artStyle || project.artStyle || 'photoreal-cinema', accent, motionElapsed);
+  applyCapCutVideoFx(ctx, w, h, scene.videoFx || 'none', accent, motionElapsed, sceneLocal);
+
+  // Per-clip Fade In / Fade Out shutter curve
+  const fadeSec = Math.max(0, Math.min(dur * 0.4, scene.fadeInOutSec ?? 0));
+  if (fadeSec > 0) {
+    let blackAlpha = 0;
+    if (sceneLocal < fadeSec) blackAlpha = 1 - sceneLocal / fadeSec;
+    else if (dur - sceneLocal < fadeSec) blackAlpha = 1 - (dur - sceneLocal) / fadeSec;
+    if (blackAlpha > 0.01) {
+      ctx.fillStyle = `rgba(2, 6, 23, ${Math.min(1, blackAlpha).toFixed(3)})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+  }
 
   const scaleFactor = w / (aspect === '16:9' ? 960 : aspect === '1:1' ? 720 : 540);
   const padX = Math.round((aspect === '16:9' ? 56 : 38) * scaleFactor);
 
   if (hudMode === 'cinema') {
-    // Sleek 2.39:1 cinemascope framing bars on widescreen (leaves >88% of scene clean & realistic)
     const barH = aspect === '16:9' ? Math.round(h * 0.068) : Math.round(h * 0.045);
     ctx.fillStyle = '#020617';
     ctx.fillRect(0, 0, w, barH);
     ctx.fillRect(0, h - barH, w, barH);
 
-    // Subtle opening film title card (only fades smoothly in Scene 1 without blocking scenery)
     if (sceneIdx === 0 && sceneLocal < 3.4) {
       const cardAlpha =
         sceneLocal < 0.6
@@ -2110,7 +2539,6 @@ export function renderVideoSceneFrame(
       ctx.fillText(project.title.slice(0, 38), padX, boxY + Math.round(44 * scaleFactor));
       ctx.restore();
     } else {
-      // Minimal camera shot metadata inside upper letterbox bar
       ctx.fillStyle = 'rgba(148, 163, 184, 0.65)';
       ctx.font = `600 ${Math.round(11 * scaleFactor)}px monospace`;
       ctx.fillText(
@@ -2119,27 +2547,7 @@ export function renderVideoSceneFrame(
         Math.round(barH * 0.65)
       );
     }
-
-    // Crisp cinema subtitle cleanly positioned above bottom bar
-    if (showSubtitles) {
-      const subText = (scene.subtitle || scene.voiceover || '').slice(0, 92);
-      if (subText) {
-        const subFont = Math.round(16 * scaleFactor);
-        ctx.font = `600 ${subFont}px system-ui, -apple-system, sans-serif`;
-        const tw = Math.min(w - padX * 2, ctx.measureText(subText).width + Math.round(32 * scaleFactor));
-        const sy = h - barH - Math.round(44 * scaleFactor);
-        ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
-        ctx.beginPath();
-        ctx.roundRect((w - tw) / 2, sy, tw, Math.round(34 * scaleFactor), 6);
-        ctx.fill();
-        ctx.fillStyle = '#f8fafc';
-        ctx.textAlign = 'center';
-        ctx.fillText(subText, w / 2, sy + Math.round(22 * scaleFactor), tw - 16);
-        ctx.textAlign = 'left';
-      }
-    }
   } else if (hudMode === 'editorial') {
-    // Editorial / Explainer Presentation HUD
     const scrim = ctx.createLinearGradient(0, 0, w * 0.85, 0);
     scrim.addColorStop(0, 'rgba(2, 6, 23, 0.78)');
     scrim.addColorStop(0.52, 'rgba(2, 6, 23, 0.34)');
@@ -2191,44 +2599,43 @@ export function renderVideoSceneFrame(
     const capSize = Math.round(20 * scaleFactor);
     ctx.font = `500 ${capSize}px system-ui, -apple-system, sans-serif`;
     wrapText(ctx, scene.caption, padX + offsetX, nextY + Math.round(10 * scaleFactor), maxTextWidth, Math.round(28 * scaleFactor));
-
-    if (showSubtitles) {
-      const subText = (scene.subtitle || scene.voiceover || '').slice(0, 92);
-      if (subText) {
-        const subFont = Math.round(15 * scaleFactor);
-        ctx.font = `600 ${subFont}px system-ui, -apple-system, sans-serif`;
-        const tw = Math.min(w - padX * 2, ctx.measureText(subText).width + Math.round(32 * scaleFactor));
-        const sy = h - Math.round(74 * scaleFactor);
-        ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
-        ctx.beginPath();
-        ctx.roundRect((w - tw) / 2, sy, tw, Math.round(34 * scaleFactor), 8);
-        ctx.fill();
-        ctx.fillStyle = '#f8fafc';
-        ctx.textAlign = 'center';
-        ctx.fillText(subText, w / 2, sy + Math.round(22 * scaleFactor), tw - 16);
-        ctx.textAlign = 'left';
-      }
-    }
     ctx.restore();
-  } else {
-    // Clean Raw Frame mode: optional crisp subtitle only when CC enabled
-    if (showSubtitles) {
-      const subText = (scene.subtitle || scene.voiceover || '').slice(0, 92);
-      if (subText) {
-        const subFont = Math.round(15 * scaleFactor);
-        ctx.font = `600 ${subFont}px system-ui, -apple-system, sans-serif`;
-        const tw = Math.min(w - padX * 2, ctx.measureText(subText).width + Math.round(32 * scaleFactor));
-        const sy = h - Math.round(52 * scaleFactor);
-        ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
-        ctx.beginPath();
-        ctx.roundRect((w - tw) / 2, sy, tw, Math.round(32 * scaleFactor), 6);
-        ctx.fill();
-        ctx.fillStyle = '#f8fafc';
-        ctx.textAlign = 'center';
-        ctx.fillText(subText, w / 2, sy + Math.round(21 * scaleFactor), tw - 16);
-        ctx.textAlign = 'left';
-      }
+  }
+
+  // Unified CapCut Kinetic Captions & Karaoke Highlight Layer
+  if (showSubtitles) {
+    const subText = scene.subtitle || scene.voiceover || '';
+    if (subText) {
+      drawKineticSubtitles(
+        ctx,
+        w,
+        h,
+        subText,
+        t,
+        sceneLocal,
+        scaleFactor,
+        accent,
+        scene.textAnimation || 'fade-up',
+        scene.captionPosition || 'bottom',
+        hudMode,
+        aspect
+      );
     }
+  }
+
+  // CapCut Vector Sticker / Overlay Badge
+  if (scene.stickerBadge && scene.stickerBadge !== 'none') {
+    drawStickerBadge(
+      ctx,
+      w,
+      h,
+      scene.stickerBadge,
+      accent,
+      scaleFactor,
+      elapsedSec,
+      hudMode,
+      aspect
+    );
   }
 
   // Preview-only broadcast Rule-of-Thirds & safe margin overlay
@@ -2725,6 +3132,71 @@ export function applyOfflineAiVideoEdit(
       }));
       changes.push(`Injected custom animated ${analyzed.subjectLabel} sprite`);
     }
+  }
+
+  // CapCut & OpenArt Pro Copilot Directives (Video FX, Art Style, Karaoke Captions, Beat Sync)
+  if (/\b(anime|ghibli|cel\s*shad)\b/.test(lower)) {
+    next.artStyle = 'anime-ghibli';
+    next.colorGrade = 'warm-sunset';
+    next.scenes = next.scenes.map((sc) => ({ ...sc, artStyle: 'anime-ghibli' }));
+    changes.push('Applied OpenArt Anime Studio style pack');
+  } else if (/\b(cyberpunk|3d render|octane)\b/.test(lower)) {
+    next.artStyle = 'cyberpunk-3d';
+    next.colorGrade = 'cyber-neon';
+    next.scenes = next.scenes.map((sc) => ({ ...sc, artStyle: 'cyberpunk-3d' }));
+    changes.push('Applied OpenArt Cyberpunk 3D style pack');
+  } else if (/\b(pixar|stylized 3d|cartoon)\b/.test(lower)) {
+    next.artStyle = 'pixar-3d';
+    next.colorGrade = 'teal-orange';
+    next.scenes = next.scenes.map((sc) => ({ ...sc, artStyle: 'pixar-3d' }));
+    changes.push('Applied OpenArt Stylized 3D pack');
+  } else if (/\b(watercolor|ink|paint)\b/.test(lower)) {
+    next.artStyle = 'watercolor-ink';
+    next.scenes = next.scenes.map((sc) => ({ ...sc, artStyle: 'watercolor-ink' }));
+    changes.push('Applied OpenArt Watercolor Ink style');
+  } else if (/\b(pixel|arcade|8-bit|retro game)\b/.test(lower)) {
+    next.artStyle = 'pixel-synth';
+    next.scenes = next.scenes.map((sc) => ({ ...sc, artStyle: 'pixel-synth' }));
+    changes.push('Applied OpenArt Retro Arcade style');
+  }
+
+  if (/\b(glitch\s*(?:fx|effect|rgb)|rgb\s*split)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'glitch-rgb' }));
+    changes.push('Added CapCut RGB Glitch FX overlay');
+  } else if (/\b(vhs|camcorder|90s\s*tape)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'vhs-retro' }));
+    changes.push('Added CapCut VHS Retro tape overlay');
+  } else if (/\b(light\s*leak|film\s*burn)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'light-leak' }));
+    changes.push('Added warm CapCut Light Leak overlay');
+  } else if (/\b(strobe|beat\s*flash)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'flash-beat' }));
+    changes.push('Added rhythmic CapCut Beat Flash FX');
+  } else if (/\b(impact\s*shake|camera\s*shake)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'shake-impact' }));
+    changes.push('Added CapCut Impact Shake camera FX');
+  } else if (/\b(bloom|dreamy\s*glow)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'blur-glow' }));
+    changes.push('Added soft Dream Bloom FX');
+  }
+
+  if (/\b(karaoke|word\s*highlight|capcut\s*captions)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, textAnimation: 'karaoke', captionPosition: 'center' }));
+    changes.push('Enabled synced Karaoke word-highlight captions');
+  } else if (/\b(typewriter)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, textAnimation: 'typewriter' }));
+    changes.push('Enabled Typewriter kinetic captions');
+  } else if (/\b(pop|bounce)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, textAnimation: 'pop-bounce' }));
+    changes.push('Enabled Pop-Bounce kinetic captions');
+  }
+
+  if (/\b(beat\s*sync|sync\s*cuts|viral\s*hook)\b/.test(lower)) {
+    const synced = applyBeatSyncToProject(next, 2.5);
+    next.scenes = synced.scenes;
+    next.fps = 60;
+    next.autoBeatSync = true;
+    changes.push('Beat-Synced timeline to 2.5s rhythmic cuts @ 60 FPS');
   }
 
   if (changes.length === 0) {
