@@ -11,7 +11,6 @@ import {
   getFirestore,
   doc,
   getDoc,
-  getDocFromServer,
   setDoc,
   serverTimestamp,
 } from 'firebase/firestore';
@@ -56,7 +55,7 @@ export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null
-): never {
+): void {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -74,22 +73,7 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error:', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
-}
-
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
-if (typeof window !== 'undefined') {
-  testConnection();
+  console.warn('Firestore sync skipped:', errInfo.error);
 }
 
 export async function signInWithGmail(): Promise<User> {
@@ -118,7 +102,9 @@ export interface CloudUserMemoryDoc {
 }
 
 export async function loadCloudUserMemory(uid: string): Promise<Partial<CloudUserMemoryDoc> | null> {
-  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) return null;
+  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid || !auth.currentUser.emailVerified) {
+    return null;
+  }
   const path = `users/${uid}/private/memory`;
   try {
     const snap = await getDoc(doc(db, 'users', uid, 'private', 'memory'));
@@ -126,6 +112,7 @@ export async function loadCloudUserMemory(uid: string): Promise<Partial<CloudUse
     return snap.data() as Partial<CloudUserMemoryDoc>;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
+    return null;
   }
 }
 
@@ -133,7 +120,9 @@ export async function saveCloudUserMemory(
   uid: string,
   payload: Omit<CloudUserMemoryDoc, 'uid'>
 ): Promise<void> {
-  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid) return;
+  if (!uid || !auth.currentUser || auth.currentUser.uid !== uid || !auth.currentUser.emailVerified) {
+    return;
+  }
   const ref = doc(db, 'users', uid, 'private', 'memory');
   const path = `users/${uid}/private/memory`;
 

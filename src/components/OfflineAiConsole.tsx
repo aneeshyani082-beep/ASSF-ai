@@ -44,9 +44,16 @@ import {
   type UserProfileMemory,
 } from '../utils/userMemory';
 import {
+  MAX_COIN_LIMIT,
+  buildEfficiencyPayloadFromGame,
+  type BoosterId,
+  type PillowfortGameState,
+} from '../utils/pillowfortGame';
+import {
   buildConnectedAppFallbackResponse,
   getActiveConnectedApps,
   hasFullPowerConnectedApps,
+  isLockedPillowfortApp,
   loadConnectedApps,
   saveConnectedApps,
   type ConnectedAppBridge,
@@ -94,6 +101,8 @@ import {
   AlertCircle,
   Plus,
   Wand2,
+  Lock,
+  Play,
 } from 'lucide-react';
 
 interface OfflineAiConsoleProps {
@@ -125,6 +134,13 @@ interface OfflineAiConsoleProps {
   authUser?: { uid: string; email?: string | null; displayName?: string | null; photoURL?: string | null } | null;
   onSignInGmail?: () => void;
   isAuthSigningIn?: boolean;
+  gameState?: PillowfortGameState;
+  onAwardSolveCoins?: (
+    cheatMode: AssfCheatCodeMode,
+    usedPillowfort: boolean
+  ) => { delta: number; totalCoins: number };
+  onQuickBuyBooster?: (boosterId: BoosterId) => boolean;
+  onOpenGameTab?: () => void;
 }
 
 type PromptCategory = 'all' | 'video' | 'lifestyle' | 'build' | 'tech' | 'btech' | 'vision' | 'python' | 'java' | 'cpp' | 'world' | 'silicon';
@@ -193,6 +209,10 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   authUser,
   onSignInGmail,
   isAuthSigningIn,
+  gameState,
+  onAwardSolveCoins,
+  onQuickBuyBooster,
+  onOpenGameTab,
 }) => {
   const currentVersionRef = useRef(currentVersion);
   useEffect(() => {
@@ -603,7 +623,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
-        videoRef.current.play();
+        videoRef.current.play().catch(() => {});
       }
     } catch (err: any) {
       console.error('Camera access error:', err);
@@ -636,7 +656,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
-        videoRef.current.play();
+        videoRef.current.play().catch(() => {});
       }
     } catch (err) {
       console.error(err);
@@ -835,6 +855,15 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
         setMessagesForActiveMember((prev) => [...prev, chipMsg]);
         sound.playChipBuzzer(1820);
         onInferenceExecuted(latencyMs, 18.4, chip.idlePowerMw);
+        if (onAwardSolveCoins && resolvedCheatMode !== 'default') {
+          const usage = onAwardSolveCoins(resolvedCheatMode, Boolean(gameState?.pillowfortLinked));
+          if (usage.delta < 0) {
+            setFlashSyncToast(
+              `Used ${Math.abs(usage.delta)} Coins (${resolvedCheatMode} · ${usage.totalCoins}/${MAX_COIN_LIMIT} left)`
+            );
+            setTimeout(() => setFlashSyncToast(null), 2800);
+          }
+        }
         if (autoSpeakEnabled) speakText(instantLocal.text, chipMsg.id);
         return;
       }
@@ -896,6 +925,15 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
         setIsProcessing(false);
         sound.playChipBuzzer(1820);
         onInferenceExecuted(latencyMs, 22.0, chip.idlePowerMw);
+        if (onAwardSolveCoins && resolvedCheatMode !== 'default') {
+          const usage = onAwardSolveCoins(resolvedCheatMode, Boolean(gameState?.pillowfortLinked || activeApps.length > 0));
+          if (usage.delta < 0) {
+            setFlashSyncToast(
+              `Used ${Math.abs(usage.delta)} Coins (${resolvedCheatMode} · ${usage.totalCoins}/${MAX_COIN_LIMIT} left)`
+            );
+            setTimeout(() => setFlashSyncToast(null), 2800);
+          }
+        }
         if (autoSpeakEnabled) speakText(instantCachedMsg.text, instantCachedMsg.id);
         return;
       }
@@ -953,6 +991,9 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
             userMemory: memoryForTurn,
             connectedApps: activeApps,
             fullPowerMode,
+            cheatCodeEfficiency: gameState
+              ? buildEfficiencyPayloadFromGame(gameState, resolvedCheatMode)
+              : undefined,
           }),
         });
 
@@ -998,7 +1039,9 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
               throw new Error(parsed.details || parsed.error || 'Stream failure');
             }
           } catch (e) {
-            if (evtName === 'error') throw e;
+            if (evtName === 'error') {
+              throw e instanceof Error ? e : new Error(dataRaw || 'Stream failure');
+            }
           }
         };
 
@@ -1159,6 +1202,18 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
         setIsProcessing(false);
         sound.playChipBuzzer(1760);
         onInferenceExecuted(totalLatency, 34.2, chip.activePowerMw);
+        if (onAwardSolveCoins) {
+          const usage = onAwardSolveCoins(
+            resolvedCheatMode,
+            Boolean(gameState?.pillowfortLinked || activeApps.length > 0)
+          );
+          if (usage.delta < 0) {
+            setFlashSyncToast(
+              `Used ${Math.abs(usage.delta)} Coins (${resolvedCheatMode !== 'default' ? resolvedCheatMode : 'boost'} · ${usage.totalCoins}/${MAX_COIN_LIMIT} left)`
+            );
+            setTimeout(() => setFlashSyncToast(null), 2800);
+          }
+        }
         onLogFamilyActivity(
           resolvedBuiltVideo
             ? `Created Video "${resolvedBuiltVideo.title}"`
@@ -1289,6 +1344,18 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     sound.playChipBuzzer(1600);
     if (autoSpeakEnabled) speakText(finalResponse, chipMsg.id);
     onInferenceExecuted(telemetry.latencyMs, telemetry.sramUsedKb, telemetry.powerConsumptionMw);
+    if (onAwardSolveCoins) {
+      const usage = onAwardSolveCoins(
+        resolvedCheatMode,
+        Boolean(gameState?.pillowfortLinked || activeApps.length > 0)
+      );
+      if (usage.delta < 0) {
+        setFlashSyncToast(
+          `Used ${Math.abs(usage.delta)} Coins (${resolvedCheatMode !== 'default' ? resolvedCheatMode : 'boost'} · ${usage.totalCoins}/${MAX_COIN_LIMIT} left)`
+        );
+        setTimeout(() => setFlashSyncToast(null), 2800);
+      }
+    }
     onLogFamilyActivity(
       appliedSummary.length > 0
         ? `Offline Gadget Control: ${appliedSummary[0]}`
@@ -1916,12 +1983,17 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                 const file = e.target.files?.[0];
                 const targetId = appNotesFileInputRef.current?.appId;
                 if (!file || !targetId) return;
+                const targetApp = connectedApps.find((a) => a.id === targetId);
+                if (isLockedPillowfortApp(targetApp)) {
+                  e.target.value = '';
+                  return;
+                }
                 const reader = new FileReader();
                 reader.onload = (ev) => {
                   const content = String(ev.target?.result || '').slice(0, 4000);
                   setConnectedApps((prev) =>
                     prev.map((a) =>
-                      a.id === targetId
+                      a.id === targetId && !isLockedPillowfortApp(a)
                         ? {
                             ...a,
                             userNotesOrContext: [a.userNotesOrContext, content].filter(Boolean).join('\n\n').slice(0, 4000),
@@ -1971,7 +2043,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleAddAndConnectApp();
                     }}
-                    placeholder="https://labs.google.com/..."
+                    placeholder="https://your-app-or-api.example.com"
                     className="sm:col-span-6 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-cyan-400"
                   />
                   <button
@@ -1987,106 +2059,139 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
 
               {/* Connected Apps List */}
               <div className="space-y-3">
-                {connectedApps.map((app) => (
-                  <div
-                    key={app.id}
-                    className={`p-3.5 rounded-xl border space-y-2.5 ${
-                      app.enabled
-                        ? 'bg-slate-950/90 border-cyan-500/40'
-                        : 'bg-slate-950/40 border-slate-800 opacity-75'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-white text-sm">{app.name}</span>
-                          <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-cyan-300">
-                            {app.platform}
-                          </span>
-                          {app.accessStatus === 'synced' ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] text-emerald-300">
-                              <CheckCircle2 className="w-3 h-3" /> Synced
+                {connectedApps.map((app) => {
+                  const isLockedPillowfort = isLockedPillowfortApp(app);
+                  return (
+                    <div
+                      key={app.id}
+                      className={`p-3.5 rounded-xl border space-y-2.5 ${
+                        app.enabled
+                          ? 'bg-slate-950/90 border-cyan-500/40'
+                          : 'bg-slate-950/40 border-slate-800 opacity-75'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-white text-sm">{app.name}</span>
+                            <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-cyan-300">
+                              {app.platform}
                             </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[10px] text-amber-300">
-                              <AlertCircle className="w-3 h-3" /> Sign-in Protected Link
-                            </span>
+                            {isLockedPillowfort ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-300">
+                                <Lock className="w-3 h-3" /> Play-Only · Protocol Locked
+                              </span>
+                            ) : app.accessStatus === 'synced' ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-300">
+                                <CheckCircle2 className="w-3 h-3" /> Synced
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-amber-300">
+                                <AlertCircle className="w-3 h-3" /> Sign-in Protected Link
+                              </span>
+                            )}
+                          </div>
+                          {!isLockedPillowfort && (
+                            <a
+                              href={app.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] text-cyan-400 hover:text-cyan-300 underline break-all"
+                            >
+                              <span>{app.url}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
                           )}
                         </div>
-                        <a
-                          href={app.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-cyan-400 hover:text-cyan-300 underline break-all"
-                        >
-                          <span>{app.url}</span>
-                          <ExternalLink className="w-3 h-3 shrink-0" />
-                        </a>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isLockedPillowfort ? (
+                            <a
+                              href={app.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-cyan-400 hover:bg-cyan-300 text-slate-950 flex items-center gap-1.5 whitespace-nowrap"
+                            >
+                              <Play className="w-3 h-3 fill-current shrink-0" />
+                              <span>Play Game</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleSyncConnectedAppUrl(app.id, app.url, app.name)}
+                                disabled={syncingAppId === app.id}
+                                className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 flex items-center gap-1 text-[11px]"
+                              >
+                                <RefreshCw className={`w-3 h-3 ${syncingAppId === app.id ? 'animate-spin text-cyan-400' : ''}`} />
+                                <span>Sync URL</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConnectedApps((prev) =>
+                                    prev.map((a) => (a.id === app.id ? { ...a, enabled: !a.enabled } : a))
+                                  )
+                                }
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                                  app.enabled
+                                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                                    : 'bg-slate-900 border-slate-700 text-slate-400'
+                                }`}
+                              >
+                                {app.enabled ? 'Connected ON' : 'Paused'}
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleSyncConnectedAppUrl(app.id, app.url, app.name)}
-                          disabled={syncingAppId === app.id}
-                          className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 flex items-center gap-1 text-[11px]"
-                        >
-                          <RefreshCw className={`w-3 h-3 ${syncingAppId === app.id ? 'animate-spin text-cyan-400' : ''}`} />
-                          <span>Sync URL</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setConnectedApps((prev) =>
-                              prev.map((a) => (a.id === app.id ? { ...a, enabled: !a.enabled } : a))
-                            )
-                          }
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
-                            app.enabled
-                              ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
-                              : 'bg-slate-900 border-slate-700 text-slate-400'
-                          }`}
-                        >
-                          {app.enabled ? 'Connected ON' : 'Paused'}
-                        </button>
-                      </div>
+                      <p className="text-[11px] text-slate-300 leading-relaxed bg-slate-900/70 p-2.5 rounded-lg border border-slate-800">
+                        {app.fetchedSummary}
+                      </p>
+
+                      {isLockedPillowfort ? (
+                        <div className="p-2.5 rounded-lg bg-slate-900/60 border border-emerald-500/30 text-[11px] text-emerald-200/90 flex items-center gap-2 select-none">
+                          <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <span>
+                            Pillowfort game protocol (448a6b14) is locked read-only so users cannot edit or override game rules during play.
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-[11px] font-semibold text-amber-200">
+                              Full-Power App Points, Prompts &amp; Private Context (auto-used in all answers)
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                appNotesFileInputRef.current = { appId: app.id };
+                                appFileUploadRef.current?.click();
+                              }}
+                              className="text-[11px] text-cyan-300 hover:text-cyan-200 underline"
+                            >
+                              Import .txt/.json/.md
+                            </button>
+                          </div>
+                          <textarea
+                            rows={3}
+                            value={app.userNotesOrContext}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setConnectedApps((prev) =>
+                                prev.map((a) => (a.id === app.id ? { ...a, userNotesOrContext: val } : a))
+                              );
+                            }}
+                            placeholder="Paste any key points, rules, characters, prompts, API details, or specs from this app so ASSF AI answers with 100% of your project data..."
+                            className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
+                          />
+                        </div>
+                      )}
                     </div>
-
-                    <p className="text-[11px] text-slate-300 leading-relaxed bg-slate-900/70 p-2.5 rounded-lg border border-slate-800">
-                      {app.fetchedSummary}
-                    </p>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="text-[11px] font-semibold text-amber-200">
-                          Full-Power App Points, Prompts &amp; Private Context (auto-used in all answers)
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            appNotesFileInputRef.current = { appId: app.id };
-                            appFileUploadRef.current?.click();
-                          }}
-                          className="text-[11px] text-cyan-300 hover:text-cyan-200 underline"
-                        >
-                          Import .txt/.json/.md
-                        </button>
-                      </div>
-                      <textarea
-                        rows={3}
-                        value={app.userNotesOrContext}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setConnectedApps((prev) =>
-                            prev.map((a) => (a.id === app.id ? { ...a, userNotesOrContext: val } : a))
-                          );
-                        }}
-                        placeholder="Paste any key points, rules, characters, prompts, API details, or specs from this app so ASSF AI answers with 100% of your project data..."
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
-                      />
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -3024,11 +3129,59 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
               );
             })}
           </div>
-          <span className="text-[10px] text-slate-500 hidden sm:inline">
-            Type <span className="text-sky-400">/act</span> (accurate),{' '}
-            <span className="text-emerald-400">/tech1.0</span> (coding), or{' '}
-            <span className="text-amber-400">/hnpf</span> (honest pro)
-          </span>
+          <div className="flex items-center gap-2 flex-wrap">
+            {gameState && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.playFlashTick();
+                    onOpenGameTab?.();
+                  }}
+                  className="px-2 py-0.5 rounded border border-amber-500/40 bg-slate-950 text-amber-300 hover:border-amber-400 font-semibold tabular-nums flex items-center gap-1 whitespace-nowrap"
+                  title="Open AI Dev Game & Pillowfort 448a6b14 Coin Arena"
+                >
+                  <span>{gameState.coins} / {MAX_COIN_LIMIT} Coins</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Lv.{gameState.level}</span>
+                </button>
+                {onQuickBuyBooster && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if ((gameState.boosterCharges['cheat-efficiency'] || 0) > 0) {
+                        onOpenGameTab?.();
+                        return;
+                      }
+                      const ok = onQuickBuyBooster('cheat-efficiency');
+                      if (ok) {
+                        sound.playOtaSuccess();
+                        setFlashSyncToast('Cheat Code Efficiency Matrix armed (+5 boosted turns)');
+                        setTimeout(() => setFlashSyncToast(null), 2800);
+                      } else {
+                        onOpenGameTab?.();
+                      }
+                    }}
+                    className={`px-2 py-0.5 rounded border transition-colors whitespace-nowrap font-semibold ${
+                      gameState.boostersArmed && (gameState.boosterCharges['cheat-efficiency'] || 0) > 0
+                        ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                        : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-amber-400 hover:text-amber-300'
+                    }`}
+                    title="Use ASSF Coins to boost Cheat Code efficiency with Pillowfort link"
+                  >
+                    {gameState.boostersArmed && (gameState.boosterCharges['cheat-efficiency'] || 0) > 0
+                      ? `Boost x${gameState.boosterCharges['cheat-efficiency']}`
+                      : 'Boost (25 Coins)'}
+                  </button>
+                )}
+              </>
+            )}
+            <span className="text-[10px] text-slate-500 hidden md:inline">
+              Type <span className="text-sky-400">/act</span>,{' '}
+              <span className="text-emerald-400">/tech1.0</span>, or{' '}
+              <span className="text-amber-400">/hnpf</span>
+            </span>
+          </div>
         </div>
 
         {/* Input Bar with Camera, Photo Upload, Document/Code Upload, Mic, and Send */}

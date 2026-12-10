@@ -8,10 +8,12 @@ import {
   ShieldCheck,
   PanelLeft,
   LogOut,
+  RotateCcw,
 } from 'lucide-react';
 
 export type MainTab =
   | 'console'
+  | 'game'
   | 'video'
   | 'studio'
   | 'family'
@@ -40,6 +42,7 @@ interface HeaderProps {
   isAuthSigningIn?: boolean;
   onSignInGmail?: () => void;
   onSignOut?: () => void;
+  onReloadAllSections?: () => void;
   chipName: string;
   firmwareVersion: string;
 }
@@ -58,9 +61,11 @@ export const Header: React.FC<HeaderProps> = ({
   isAuthSigningIn,
   onSignInGmail,
   onSignOut,
+  onReloadAllSections,
 }) => {
   const navItems: { id: MainTab; label: string }[] = [
     { id: 'console', label: 'AI Console' },
+    { id: 'game', label: 'AI Game' },
     { id: 'video', label: 'Video Editor' },
     { id: 'studio', label: 'Creator & Biz' },
     { id: 'family', label: 'Family' },
@@ -182,6 +187,18 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="sm:hidden">Gmail</span>
               </button>
             ))}
+
+          {onReloadAllSections && (
+            <button
+              type="button"
+              onClick={onReloadAllSections}
+              title="Reload all workspace sections"
+              className="p-2 text-slate-400 hover:text-cyan-300 hover:bg-slate-900 rounded-lg transition-colors border border-slate-800"
+              aria-label="Reload all sections"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             type="button"

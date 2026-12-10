@@ -30,6 +30,17 @@ const SECTION_GUIDE_COPY: Record<
       'Toggle Voice Reply ON to hear spoken answers',
     ],
   },
+  game: {
+    chapterId: 'console',
+    title: 'Junior ASSF Interactive Companion & Coin Arcade',
+    plainSummary:
+      'Chat with Junior ASSF using voice or text for advice and jokes, pet his head, tap the screen to tickle him, switch expressions (Angry, Innocent, Laughing), and play Coin Run up to 150 Coins.',
+    quickSteps: [
+      'Audio chat, pet, or tap Junior ASSF to tickle him & earn Coins (max 150)',
+      'Switch his expressions between Happy, Innocent, Laughing, Thinking & Angry',
+      'Spend Coins on Cheat Code Boosters or /act /tech1.0 /hnpf in AI Console',
+    ],
+  },
   video: {
     chapterId: 'video',
     title: 'ASSF AI Video Studio & Editor',

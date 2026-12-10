@@ -1,4 +1,4 @@
-import React, { Suspense, useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   CHIP_PRESETS,
   ChipSpec,
@@ -33,32 +33,15 @@ import { SectionGuideBanner } from './components/SectionGuideBanner';
 import { LiveWorldTechBar } from './components/LiveWorldTechBar';
 import { LeftWorkspaceRail, type WorkspaceTabItem } from './components/LeftWorkspaceRail';
 import { OfflineIndicator } from './components/PWAInstallPrompt';
-import type { StudioTab } from './components/CreatorBusinessStudio';
-
-const VideoEditorPro = React.lazy(() =>
-  import('./components/VideoEditorPro').then((m) => ({ default: m.VideoEditorPro }))
-);
-const CreatorBusinessStudio = React.lazy(() =>
-  import('./components/CreatorBusinessStudio').then((m) => ({ default: m.CreatorBusinessStudio }))
-);
-const FamilySubAiManager = React.lazy(() =>
-  import('./components/FamilySubAiManager').then((m) => ({ default: m.FamilySubAiManager }))
-);
-const AiGadgetsHub = React.lazy(() =>
-  import('./components/AiGadgetsHub').then((m) => ({ default: m.AiGadgetsHub }))
-);
-const PythonEngineerTools = React.lazy(() =>
-  import('./components/PythonEngineerTools').then((m) => ({ default: m.PythonEngineerTools }))
-);
-const ChipPinoutSimulator = React.lazy(() =>
-  import('./components/ChipPinoutSimulator').then((m) => ({ default: m.ChipPinoutSimulator }))
-);
-const AutoOtaPipeline = React.lazy(() =>
-  import('./components/AutoOtaPipeline').then((m) => ({ default: m.AutoOtaPipeline }))
-);
-const FirmwareExporter = React.lazy(() =>
-  import('./components/FirmwareExporter').then((m) => ({ default: m.FirmwareExporter }))
-);
+import { VideoEditorPro } from './components/VideoEditorPro';
+import { CreatorBusinessStudio, type StudioTab } from './components/CreatorBusinessStudio';
+import { FamilySubAiManager } from './components/FamilySubAiManager';
+import { AiGadgetsHub } from './components/AiGadgetsHub';
+import { PythonEngineerTools } from './components/PythonEngineerTools';
+import { ChipPinoutSimulator } from './components/ChipPinoutSimulator';
+import { AutoOtaPipeline } from './components/AutoOtaPipeline';
+import { FirmwareExporter } from './components/FirmwareExporter';
+import { PillowfortGameArena } from './components/PillowfortGameArena';
 import {
   subscribeAuthState,
   signInWithGmail,
@@ -71,6 +54,19 @@ import {
   saveLocalUserMemory,
   type UserProfileMemory,
 } from './utils/userMemory';
+import {
+  MAX_COIN_LIMIT,
+  GAME_ENTRY_COIN_BONUS,
+  CHEAT_CODE_COIN_COST,
+  clampCoins,
+  GAME_BOOSTERS,
+  loadPillowfortGameState,
+  savePillowfortGameState,
+  type AiDevQuest,
+  type BoosterId,
+  type PillowfortGameState,
+} from './utils/pillowfortGame';
+import type { AssfCheatCodeMode } from './utils/cheatCodes';
 import {
   WifiOff,
   Cpu,
@@ -203,12 +199,226 @@ export default function App() {
   const [isNewTabModalOpen, setIsNewTabModalOpen] = useState<boolean>(false);
   const [newTabTitleInput, setNewTabTitleInput] = useState<string>('');
   const [newTabKindInput, setNewTabKindInput] = useState<'chat' | 'video'>('chat');
+  const [sectionReloadVersion, setSectionReloadVersion] = useState<number>(1);
 
   // Firebase Gmail Auth + Personal Memory State
   const [authUser, setAuthUser] = useState<AuthUserSummary | null>(null);
   const [isAuthSigningIn, setIsAuthSigningIn] = useState<boolean>(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [userMemory, setUserMemory] = useState<UserProfileMemory>({});
+  const [gameState, setGameState] = useState<PillowfortGameState>(() => loadPillowfortGameState());
+  const gameStateRef = useRef<PillowfortGameState>(gameState);
+  const [gameEntryNotice, setGameEntryNotice] = useState<string | null>(null);
+  const prevActiveTabRef = useRef<MainTab>(activeTab);
+
+  useEffect(() => {
+    gameStateRef.current = gameState;
+    savePillowfortGameState(gameState);
+  }, [gameState]);
+
+  const handleEnterGame = useCallback((sourceLabel = 'Entered AI Game'): { added: number; total: number; capped: boolean } => {
+    const current = gameStateRef.current;
+    const roomLeft = Math.max(0, MAX_COIN_LIMIT - current.coins);
+    const added = Math.min(GAME_ENTRY_COIN_BONUS, roomLeft);
+    const nextCoins = clampCoins(current.coins + added);
+    const nextState: PillowfortGameState = {
+      ...current,
+      coins: nextCoins,
+      history: [
+        {
+          id: `enter-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          label: added > 0 ? sourceLabel : `${sourceLabel} (150 Max Cap)`,
+          delta: added,
+          timestamp: new Date().toLocaleTimeString(),
+        },
+        ...current.history.slice(0, 19),
+      ],
+    };
+    gameStateRef.current = nextState;
+    setGameState(nextState);
+    if (added > 0) {
+      setGameEntryNotice(`+${added} Coins added on game entry (${nextCoins}/${MAX_COIN_LIMIT} Coins)`);
+    } else {
+      setGameEntryNotice(`Coin collection limit reached (${MAX_COIN_LIMIT}/${MAX_COIN_LIMIT} Max)`);
+    }
+    return { added, total: nextCoins, capped: added === 0 };
+  }, []);
+
+  useEffect(() => {
+    if (prevActiveTabRef.current !== 'game' && activeTab === 'game') {
+      handleEnterGame('Entered AI Game Arena');
+    }
+    prevActiveTabRef.current = activeTab;
+  }, [activeTab, handleEnterGame]);
+
+  const handleBuyBooster = useCallback((boosterId: BoosterId): boolean => {
+    const spec = GAME_BOOSTERS.find((b) => b.id === boosterId);
+    if (!spec) return false;
+    const current = gameStateRef.current;
+    if (current.coins < spec.costCoins) return false;
+    const nextState: PillowfortGameState = {
+      ...current,
+      coins: clampCoins(current.coins - spec.costCoins),
+      boostersArmed: true,
+      boosterCharges: {
+        ...current.boosterCharges,
+        [boosterId]: (current.boosterCharges[boosterId] || 0) + spec.chargesGranted,
+      },
+      history: [
+        {
+          id: `buy-${Date.now()}`,
+          label: `Used Coins: ${spec.name}`,
+          delta: -spec.costCoins,
+          timestamp: new Date().toLocaleTimeString(),
+        },
+        ...current.history.slice(0, 19),
+      ],
+    };
+    gameStateRef.current = nextState;
+    setGameState(nextState);
+    return true;
+  }, []);
+
+  const handleCompleteQuest = useCallback((quest: AiDevQuest, isCorrect: boolean) => {
+    setGameState((prev) => {
+      const rawEarned = isCorrect ? quest.rewardCoins : 10;
+      const actualAdded = Math.min(rawEarned, Math.max(0, MAX_COIN_LIMIT - prev.coins));
+      const nextCoins = clampCoins(prev.coins + actualAdded);
+      const earnedXp = isCorrect ? quest.rewardXp : 30;
+      const nextXp = prev.xp + earnedXp;
+      const nextLevel = Math.max(1, Math.floor(nextXp / 250) + 1);
+      const nextCompleted =
+        isCorrect && !prev.questsCompletedIds.includes(quest.id)
+          ? [...prev.questsCompletedIds, quest.id]
+          : prev.questsCompletedIds;
+      const nextState: PillowfortGameState = {
+        ...prev,
+        coins: nextCoins,
+        xp: nextXp,
+        level: nextLevel,
+        streak: isCorrect ? prev.streak + 1 : 0,
+        questsCompletedIds: nextCompleted,
+        history: [
+          {
+            id: `quest-${Date.now()}`,
+            label:
+              actualAdded > 0
+                ? isCorrect
+                  ? `Mastered: ${quest.title}`
+                  : `Practiced: ${quest.title}`
+                : `${quest.title} (150 Coin Limit)`,
+            delta: actualAdded,
+            timestamp: new Date().toLocaleTimeString(),
+          },
+          ...prev.history.slice(0, 19),
+        ],
+      };
+      gameStateRef.current = nextState;
+      return nextState;
+    });
+  }, []);
+
+  const handleEarnArcadeCoins = useCallback(
+    (
+      earnedCoins: number,
+      earnedXp: number,
+      sourceLabel = 'Neon AI Companion Round'
+    ): { addedCoins: number; totalCoins: number; capped: boolean } => {
+      const current = gameStateRef.current;
+      const roomLeft = Math.max(0, MAX_COIN_LIMIT - current.coins);
+      const addedCoins = Math.min(Math.max(0, Math.round(earnedCoins)), roomLeft);
+      const nextCoins = clampCoins(current.coins + addedCoins);
+      const nextXp = current.xp + Math.max(0, Math.round(earnedXp));
+      const nextLevel = Math.max(1, Math.floor(nextXp / 250) + 1);
+      const nextState: PillowfortGameState = {
+        ...current,
+        coins: nextCoins,
+        xp: nextXp,
+        level: nextLevel,
+        streak: addedCoins > 0 ? current.streak + 1 : current.streak,
+        history: [
+          {
+            id: `arcade-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            label: addedCoins > 0 ? sourceLabel : `${sourceLabel} (150 Max Cap)`,
+            delta: addedCoins,
+            timestamp: new Date().toLocaleTimeString(),
+          },
+          ...current.history.slice(0, 19),
+        ],
+      };
+      gameStateRef.current = nextState;
+      setGameState(nextState);
+      if (addedCoins > 0) {
+        setGameEntryNotice(`+${addedCoins} Coins earned in Neon AI Companion (${nextCoins}/${MAX_COIN_LIMIT} Coins)`);
+      } else {
+        setGameEntryNotice(`Coin collection limit reached (${MAX_COIN_LIMIT}/${MAX_COIN_LIMIT} Max)`);
+      }
+      return { addedCoins, totalCoins: nextCoins, capped: roomLeft === 0 };
+    },
+    []
+  );
+
+  const handleAwardSolveCoins = useCallback(
+    (cheatMode: AssfCheatCodeMode, usedPillowfort: boolean): { delta: number; totalCoins: number } => {
+      const current = gameStateRef.current;
+      const hasArmedCharge =
+        current.boostersArmed &&
+        ((cheatMode !== 'default' && (current.boosterCharges['cheat-efficiency'] || 0) > 0) ||
+          (usedPillowfort && (current.boosterCharges['pillowfort-combo'] || 0) > 0) ||
+          (cheatMode !== 'default' && (current.boosterCharges['ultra-overclock'] || 0) > 0));
+
+      const plannedSpend =
+        cheatMode !== 'default'
+          ? CHEAT_CODE_COIN_COST
+          : hasArmedCharge
+          ? 5
+          : 0;
+      const actualDeducted = Math.min(current.coins, plannedSpend);
+      const nextCoins = clampCoins(current.coins - actualDeducted);
+
+      const nextCharges = { ...current.boosterCharges };
+      if (current.boostersArmed) {
+        if (cheatMode !== 'default' && nextCharges['cheat-efficiency'] > 0) {
+          nextCharges['cheat-efficiency'] -= 1;
+        }
+        if (usedPillowfort && nextCharges['pillowfort-combo'] > 0) {
+          nextCharges['pillowfort-combo'] -= 1;
+        }
+        if (cheatMode !== 'default' && nextCharges['ultra-overclock'] > 0) {
+          nextCharges['ultra-overclock'] -= 1;
+        }
+      }
+
+      const nextXp = current.xp + 35;
+      const nextState: PillowfortGameState = {
+        ...current,
+        coins: nextCoins,
+        xp: nextXp,
+        level: Math.max(1, Math.floor(nextXp / 250) + 1),
+        totalSolvedWithAi: current.totalSolvedWithAi + 1,
+        boosterCharges: nextCharges,
+        history:
+          actualDeducted > 0
+            ? [
+                {
+                  id: `use-${Date.now()}`,
+                  label:
+                    cheatMode !== 'default'
+                      ? `Used ${cheatMode} Cheat Code`
+                      : 'Used Coin Boosted AI',
+                  delta: -actualDeducted,
+                  timestamp: new Date().toLocaleTimeString(),
+                },
+                ...current.history.slice(0, 19),
+              ]
+            : current.history,
+      };
+      gameStateRef.current = nextState;
+      setGameState(nextState);
+      return { delta: -actualDeducted, totalCoins: nextCoins };
+    },
+    []
+  );
 
   // Persistent Continuous Advanced AI Self-Evolution & Live 60s World/Tech State
   const [evolvedRules, setEvolvedRules] = useState<PersistedEvolvedRule[]>(() =>
@@ -822,6 +1032,7 @@ export default function App() {
 
   const mobileTabs: { id: MainTab; label: string }[] = [
     { id: 'console', label: 'AI Console' },
+    { id: 'game', label: 'AI Game' },
     { id: 'video', label: 'Video Editor' },
     { id: 'studio', label: 'Creator & Biz' },
     { id: 'family', label: 'Family' },
@@ -850,6 +1061,10 @@ export default function App() {
         isAuthSigningIn={isAuthSigningIn}
         onSignInGmail={handleSignInGmail}
         onSignOut={handleSignOutGmail}
+        onReloadAllSections={() => {
+          sound.playFlashTick();
+          setSectionReloadVersion((v) => v + 1);
+        }}
         chipName={selectedChip.name}
         firmwareVersion={currentVersion}
       />
@@ -1042,14 +1257,11 @@ export default function App() {
             }}
           />
 
-          <WorkspaceErrorBoundary resetKey={`${activeTab}-${activeWorkspaceTabId}-${hardwareSubTab}`}>
-            <Suspense
-              fallback={
-                <div className="p-8 rounded-xl bg-slate-900/60 border border-slate-800 text-center text-xs font-mono text-cyan-300">
-                  Loading ASSF v5.0 workspace module...
-                </div>
-              }
-            >
+          <WorkspaceErrorBoundary
+            key={`sections-v${sectionReloadVersion}`}
+            resetKey={`${activeTab}-${activeWorkspaceTabId}-${hardwareSubTab}-${sectionReloadVersion}`}
+          >
+            <div>
               {activeTab === 'console' && (
                 <OfflineAiConsole
                   engine={engine}
@@ -1099,6 +1311,28 @@ export default function App() {
                   authUser={authUser}
                   onSignInGmail={handleSignInGmail}
                   isAuthSigningIn={isAuthSigningIn}
+                  gameState={gameState}
+                  onAwardSolveCoins={handleAwardSolveCoins}
+                  onQuickBuyBooster={handleBuyBooster}
+                  onOpenGameTab={() => setActiveTab('game')}
+                />
+              )}
+
+              {activeTab === 'game' && (
+                <PillowfortGameArena
+                  gameState={gameState}
+                  entryNotice={gameEntryNotice}
+                  onClearEntryNotice={() => setGameEntryNotice(null)}
+                  onEarnArcadeCoins={handleEarnArcadeCoins}
+                  onBuyBooster={handleBuyBooster}
+                  onCompleteQuest={handleCompleteQuest}
+                  onToggleBoostersArmed={(armed) =>
+                    setGameState((prev) => ({ ...prev, boostersArmed: armed }))
+                  }
+                  onLaunchLinkedPrompt={(promptText) => {
+                    openPromptInConsole(promptText);
+                  }}
+                  onOpenAiConsole={() => setActiveTab('console')}
                 />
               )}
 
@@ -1238,7 +1472,7 @@ export default function App() {
                   )}
                 </div>
               )}
-            </Suspense>
+            </div>
           </WorkspaceErrorBoundary>
         </main>
       </div>

@@ -18,21 +18,15 @@ export const PILLOWFORT_DEFAULT_URL =
 
 const STORAGE_KEY = 'assf_connected_apps_v1';
 
-export const DEFAULT_CONNECTED_APPS: ConnectedAppBridge[] = [
-  {
-    id: 'pillowfort-448a6b14',
-    name: 'Google Labs Pillowfort App',
-    url: PILLOWFORT_DEFAULT_URL,
-    platform: 'Google Labs Pillowfort',
-    enabled: true,
-    fullPowerMode: true,
-    accessStatus: 'auth_required',
-    fetchedSummary:
-      'Experimental Gemini-powered interactive 2D/3D game & app creation project on Google Labs Pillowfort (supports natural-language prompt creation, on-canvas visual edits, mechanics, and remixing). This project URL requires Google browser sign-in to view private scene contents; paste any exported specs, mechanics, points, or prompt details below to give ASSF 100% direct project data.',
-    userNotesOrContext: '',
-    lastSyncedAt: new Date().toISOString(),
-  },
-];
+export const DEFAULT_CONNECTED_APPS: ConnectedAppBridge[] = [];
+
+export function isLockedPillowfortApp(app?: Partial<ConnectedAppBridge> | null): boolean {
+  if (!app) return false;
+  return (
+    app.id === 'pillowfort-448a6b14' ||
+    String(app.url || '').includes('448a6b14-b75d-4a8c-ba75-24b74ca5917a')
+  );
+}
 
 export function loadConnectedApps(): ConnectedAppBridge[] {
   if (typeof window === 'undefined' || !window.localStorage) {
@@ -42,9 +36,8 @@ export function loadConnectedApps(): ConnectedAppBridge[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_CONNECTED_APPS;
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_CONNECTED_APPS;
-    const hasDefault = parsed.some((a: any) => String(a?.url || '').includes('448a6b14-b75d-4a8c-ba75-24b74ca5917a'));
-    return hasDefault ? (parsed as ConnectedAppBridge[]) : [...DEFAULT_CONNECTED_APPS, ...(parsed as ConnectedAppBridge[])];
+    if (!Array.isArray(parsed)) return DEFAULT_CONNECTED_APPS;
+    return (parsed as ConnectedAppBridge[]).filter((a) => !isLockedPillowfortApp(a));
   } catch {
     return DEFAULT_CONNECTED_APPS;
   }
@@ -53,7 +46,8 @@ export function loadConnectedApps(): ConnectedAppBridge[] {
 export function saveConnectedApps(apps: ConnectedAppBridge[]): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(apps.slice(0, 12)));
+    const cleaned = apps.filter((a) => !isLockedPillowfortApp(a)).slice(0, 12);
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
   } catch {
     // Ignore storage quota errors
   }
@@ -125,9 +119,11 @@ export function buildConnectedAppFallbackResponse(
   if (!isAskingAboutConnection) return null;
 
   const primary = active[0];
-  const notesPreview = primary.userNotesOrContext?.trim()
-    ? `\n\nSaved App Points & Context Injected Into Prompts:\n${primary.userNotesOrContext.trim().slice(0, 700)}`
-    : `\n\nNote: "${primary.name}" points to a Google Labs link behind your Google sign-in. Open "Connected Apps" above to add any custom prompts, mechanics, or project notes from inside Pillowfort so ASSF uses 100% of your private project data alongside live Gemini reasoning.`;
+  const notesPreview = isLockedPillowfortApp(primary)
+    ? `\n\nProtocol Status: Locked Read-Only — "${primary.name}" game protocol cannot be modified during gameplay.`
+    : primary.userNotesOrContext?.trim()
+      ? `\n\nSaved App Points & Context Injected Into Prompts:\n${primary.userNotesOrContext.trim().slice(0, 700)}`
+      : `\n\nNote: "${primary.name}" points to an external app link. Open "Connected Apps" above to manage custom context for third-party links.`;
 
   return {
     text: `Connected App Bridge is active with ${active.length} connected app(s):\n• ${active

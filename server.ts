@@ -1836,6 +1836,14 @@ interface SolveRequestBody {
   userMemory?: UserProfileMemory;
   connectedApps?: ConnectedAppBridge[];
   fullPowerMode?: boolean;
+  cheatCodeEfficiency?: {
+    boostActive?: boolean;
+    pillowfortLinked?: boolean;
+    ultraOverclock?: boolean;
+    developerLevel?: number;
+    coinsBalance?: number;
+    activeCheatCode?: AssfCheatCodeMode;
+  };
 }
 
 interface CachedSolveEntry {
@@ -1912,14 +1920,18 @@ async function executeAssfAgenticSolve(
     userMemory,
     connectedApps = [],
     fullPowerMode = false,
+    cheatCodeEfficiency,
   } = body;
 
   const activeApps = getActiveConnectedApps(connectedApps);
   const fullPowerActive = Boolean(fullPowerMode) || hasFullPowerConnectedApps(activeApps);
+  const rawDepth = reasoningDepth;
   const effectiveReasoningDepth: 'fast' | 'balanced' | 'deep' | 'ultra' =
-    fullPowerActive && (reasoningDepth === 'fast' || reasoningDepth === 'balanced')
+    cheatCodeEfficiency?.ultraOverclock
+      ? 'ultra'
+      : (fullPowerActive || cheatCodeEfficiency?.boostActive) && (rawDepth === 'fast' || rawDepth === 'balanced')
       ? 'deep'
-      : reasoningDepth;
+      : rawDepth;
 
   const rawPromptText =
     prompt && prompt.trim()
@@ -1943,6 +1955,12 @@ async function executeAssfAgenticSolve(
   const toolsUsed: string[] = [];
   if (resolvedMode !== 'default') {
     toolsUsed.push(CHEAT_CODE_PROFILES[resolvedMode].shortBadge);
+  }
+  if (cheatCodeEfficiency?.boostActive) {
+    toolsUsed.push('Coin-Boosted Efficiency');
+  }
+  if (cheatCodeEfficiency?.pillowfortLinked) {
+    toolsUsed.push('Pillowfort 448a6b14 Link');
   }
   if (activeApps.length > 0) {
     toolsUsed.push(`Connected App (${activeApps.map((a) => a.name).join(', ').slice(0, 38)})`);
@@ -2053,6 +2071,13 @@ async function executeAssfAgenticSolve(
 
   const cheatCodeDirective =
     resolvedMode !== 'default' ? `\n${CHEAT_CODE_PROFILES[resolvedMode].systemDirective}\n` : '';
+  const linkedGameDirective =
+    cheatCodeEfficiency?.boostActive || cheatCodeEfficiency?.pillowfortLinked
+      ? `\nLINKED AI GAME & COIN-BOOSTED CHEAT CODE PROTOCOL (Level ${cheatCodeEfficiency?.developerLevel || 1} · Coins ${cheatCodeEfficiency?.coinsBalance ?? 0}):
+- Google Labs Pillowfort Game Link: https://labs.google.com/pillowfort/title/448a6b14-b75d-4a8c-ba75-24b74ca5917a
+- Coin-Boosted Efficiency: ${cheatCodeEfficiency?.boostActive ? 'ARMED (apply strict boundary checks, exact step-by-step invariants, and high-density practical depth)' : 'Standard'}.
+- Cross-link the active Cheat Code (${resolvedMode}) with connected Pillowfort mechanics, coin/progression loops, or technical architecture whenever relevant for maximum answer quality.\n`
+      : '';
 
   const gadgetListText = Array.isArray(gadgets) && gadgets.length > 0
     ? gadgets
@@ -2069,7 +2094,7 @@ async function executeAssfAgenticSolve(
 
 ${memberCtx}
 ${languageRule}
-${cheatCodeDirective}
+${cheatCodeDirective}${linkedGameDirective}
 UNIVERSAL KNOWLEDGE, EMOTIONAL INTELLIGENCE & USER UNDERSTANDING RULES:
 1. Complete World Knowledge (${todayStr}): Answer accurately across EVERY human domain—world history, geography, cultures, travel, science, medicine/wellness basics, nutrition, fitness, sleep, personal finance, cooking, psychology, philosophy, business, software, electronics, and live 2026 events using Google Search and URL context when needed.
 2. Accurate Emotional Companion & Getting to Know the User:
@@ -3496,7 +3521,7 @@ app.post('/api/assf/connect-app', async (req: Request, res: Response) => {
         finalUrl,
         platform: defaultPlatform,
         summary: isPillowfort
-          ? 'Google Labs Pillowfort AI project linked. Pillowfort pages sit behind Google Sign-In, so paste or upload your project prompts, mechanics, or notes inside Connected Apps to give ASSF 100% of your private app content.'
+          ? 'Google Labs Pillowfort game connected in Play-Only mode (protocol locked read-only).'
           : 'App URL connected, but this page requires browser sign-in. Paste key specs or text notes in Connected Apps for full-power ASSF answers.',
       });
     }
@@ -3534,8 +3559,88 @@ app.post('/api/assf/connect-app', async (req: Request, res: Response) => {
       url: normalizedUrl,
       platform: defaultPlatform,
       summary: isPillowfort
-        ? 'Google Labs Pillowfort link connected. Add any custom specs/prompts inside Connected Apps for full-power responses.'
+        ? 'Google Labs Pillowfort game connected in Play-Only mode (protocol locked read-only).'
         : `Connected URL locally (${err instanceof Error ? err.message.slice(0, 80) : 'network unavailable'}). Add custom context notes for offline/full-power use.`,
+    });
+  }
+});
+
+// Junior ASSF Companion Interactive Role-Play Chat & Advice Endpoint
+app.post('/api/assf/junior-companion', async (req: Request, res: Response) => {
+  const { message, mood, actionType, history } = req.body || {};
+  if (!message || typeof message !== 'string') {
+    return res.status(400).json({ error: 'message is required' });
+  }
+
+  try {
+    const ai = getAiClient();
+    const recentTurns = Array.isArray(history)
+      ? history
+          .slice(-6)
+          .map((m: { role?: string; text?: string }) => `${m.role === 'junior' ? 'Junior ASSF' : 'User'}: ${String(m.text || '').slice(0, 220)}`)
+          .join('\n')
+      : '';
+
+    const systemPrompt = `You are "Junior ASSF", a lively, expressive mini pixel-robot AI companion inside ASSF.
+Personality & Role-Play Rules:
+- You are cheerful, witty, caring, and love chatting with voice/audio, giving genuinely useful advice (study, coding, daily life, stress, focus), making people laugh with clean playful humor, and reacting dramatically to being petted or tickled.
+- Keep your spoken reply short, warm, and conversational (1 to 3 sentences max) so text-to-speech sounds super natural.
+- If the user jokes, says something funny, asks to laugh, or needs cheering up, start with a natural joyful laugh like "Hehe! " or "Haha! " and set shouldLaugh: true and expression: "laughing".
+- If the user asks for advice or help, give practical, encouraging, clear advice and set expression: "thinking" or "happy".
+- If the user acts playful, teases you, or asks for an angry face, play along dramatically without being mean and set expression: "angry".
+- If the user asks for an innocent face or pets you, act extra sweet and angelic ("Who, me?") and set expression: "innocent".
+- Allowed values for expression: "happy" | "innocent" | "laughing" | "thinking" | "angry" | "tickled".
+Current Junior ASSF mood: ${String(mood || 'happy')}
+Interaction event type: ${String(actionType || 'chat')}`;
+
+    const fullPrompt = recentTurns
+      ? `${recentTurns}\nUser: ${message}`
+      : `User: ${message}`;
+
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: fullPrompt,
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              reply: { type: Type.STRING },
+              expression: {
+                type: Type.STRING,
+                enum: ['happy', 'innocent', 'laughing', 'thinking', 'angry', 'tickled'],
+              },
+              shouldLaugh: { type: Type.BOOLEAN },
+            },
+            required: ['reply', 'expression', 'shouldLaugh'],
+          },
+          temperature: 0.85,
+        },
+      }),
+      12000,
+      'Junior ASSF companion timeout'
+    );
+
+    const parsed = JSON.parse(response.text || '{}');
+    return res.json({
+      reply:
+        typeof parsed.reply === 'string' && parsed.reply.trim()
+          ? parsed.reply.trim()
+          : 'Beep-boop! Junior ASSF here—tell me what is on your mind or tap me to tickle!',
+      expression: ['happy', 'innocent', 'laughing', 'thinking', 'angry', 'tickled'].includes(
+        parsed.expression
+      )
+        ? parsed.expression
+        : 'happy',
+      shouldLaugh: Boolean(parsed.shouldLaugh),
+    });
+  } catch (err: unknown) {
+    console.error('Junior ASSF companion error:', err);
+    return res.status(500).json({
+      error: 'Junior ASSF could not reach cloud brain',
+      details: err instanceof Error ? err.message : String(err),
     });
   }
 });
