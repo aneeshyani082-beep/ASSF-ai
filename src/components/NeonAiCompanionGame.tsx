@@ -45,6 +45,16 @@ interface SparkParticle {
   size: number;
 }
 
+interface CatchPopup {
+  x: number;
+  y: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  text: string;
+  color: string;
+}
+
 interface StarDot {
   x: number;
   y: number;
@@ -55,7 +65,7 @@ interface StarDot {
 
 const CANVAS_W = 720;
 const CANVAS_H = 420;
-const ROUND_DURATION_SEC = 35;
+const ROUND_DURATION_SEC = 25;
 const MAX_SHIELDS = 3;
 const HIGH_SCORE_STORAGE_KEY = 'assf_neon_companion_high_score_v1';
 
@@ -88,6 +98,7 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
   const [hudShields, setHudShields] = useState<number>(MAX_SHIELDS);
   const [hudTimeLeft, setHudTimeLeft] = useState<number>(ROUND_DURATION_SEC);
   const [hudCombo, setHudCombo] = useState<number>(1);
+  const [hudAccuracy, setHudAccuracy] = useState<number>(100);
   const [bestScore, setBestScore] = useState<number>(() => readStoredBestScore());
   const [lastSummary, setLastSummary] = useState<{
     score: number;
@@ -95,6 +106,7 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
     addedCoins: number;
     totalCoins: number;
     xpEarned: number;
+    accuracyPct: number;
     capped: boolean;
   } | null>(null);
 
@@ -146,17 +158,20 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
     touchDir: 0 as -1 | 0 | 1,
     entities: [] as FallingEntity[],
     particles: [] as SparkParticle[],
+    popups: [] as CatchPopup[],
     stars: Array.from({ length: 48 }, (_, i): StarDot => ({
       x: ((i * 97) % CANVAS_W),
       y: ((i * 53) % (CANVAS_H - 95)),
       size: i % 5 === 0 ? 2.5 : 1.5,
-      speed: 8 + (i % 4) * 6,
+      speed: 14 + (i % 4) * 10,
       alpha: 0.35 + ((i % 5) * 0.14),
     })),
     score: 0,
     roundCoins: 0,
     shields: MAX_SHIELDS,
     combo: 1,
+    collectiblesSpawned: 0,
+    collectiblesCaught: 0,
     timeLeft: ROUND_DURATION_SEC,
     spawnTimer: 0,
     nextEntityId: 1,
@@ -176,12 +191,15 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
     s.touchDir = 0;
     s.entities = [];
     s.particles = [];
+    s.popups = [];
     s.score = 0;
     s.roundCoins = 0;
     s.shields = MAX_SHIELDS;
     s.combo = 1;
+    s.collectiblesSpawned = 0;
+    s.collectiblesCaught = 0;
     s.timeLeft = ROUND_DURATION_SEC;
-    s.spawnTimer = 0.2;
+    s.spawnTimer = 0.14;
     s.hitFlash = 0;
     s.happyPulse = 0.6;
     s.roundFinalized = false;
@@ -191,6 +209,7 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
     setHudShields(MAX_SHIELDS);
     setHudTimeLeft(ROUND_DURATION_SEC);
     setHudCombo(1);
+    setHudAccuracy(100);
     setLastSummary(null);
     phaseRef.current = 'PLAYING';
     setPhase('PLAYING');
@@ -202,6 +221,10 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
     s.roundFinalized = true;
 
     const xpEarned = Math.max(25, Math.round(s.score / 8) + s.roundCoins * 4);
+    const accuracyPct =
+      s.collectiblesSpawned > 0
+        ? Math.min(100, Math.round((s.collectiblesCaught / s.collectiblesSpawned) * 100))
+        : 100;
     const result = onRoundFinishedRef.current(s.roundCoins, xpEarned, s.score);
 
     setBestScore((prev) => {
@@ -216,6 +239,7 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
       addedCoins: result.addedCoins,
       totalCoins: result.totalCoins,
       xpEarned,
+      accuracyPct,
       capped: result.capped,
     });
 
@@ -402,11 +426,11 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
       }
       ctx.restore();
 
-      s.gridOffset += dt * (phaseRef.current === 'PLAYING' ? 1.8 : 0.55);
+      s.gridOffset += dt * (phaseRef.current === 'PLAYING' ? 2.9 : 0.7);
       drawGridFloor(s.gridOffset);
 
       if (phaseRef.current === 'PLAYING') {
-        const moveSpeed = 430;
+        const moveSpeed = 640;
         let dir = 0;
         if (s.keys.left || s.touchDir === -1) dir -= 1;
         if (s.keys.right || s.touchDir === 1) dir += 1;
@@ -415,13 +439,13 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
           s.playerX += dir * moveSpeed * dt;
         } else if (s.targetX !== null) {
           const diff = s.targetX - s.playerX;
-          if (Math.abs(diff) > 2) {
-            s.playerX += diff * Math.min(1, dt * 14);
+          if (Math.abs(diff) > 1.5) {
+            s.playerX += diff * Math.min(1, dt * 24);
           } else {
             s.playerX = s.targetX;
           }
         }
-        s.playerX = Math.max(48, Math.min(CANVAS_W - 48, s.playerX));
+        s.playerX = Math.max(62, Math.min(CANVAS_W - 62, s.playerX));
 
         s.timeLeft = Math.max(0, s.timeLeft - dt);
         s.hitFlash = Math.max(0, s.hitFlash - dt);
@@ -430,24 +454,38 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
         s.spawnTimer -= dt;
         if (s.spawnTimer <= 0) {
           const elapsedRatio = 1 - s.timeLeft / ROUND_DURATION_SEC;
-          s.spawnTimer = Math.max(0.28, 0.56 - elapsedRatio * 0.22);
+          s.spawnTimer = Math.max(0.18, 0.38 - elapsedRatio * 0.16);
           const roll = Math.random();
           const kind: FallingEntity['kind'] =
-            roll < 0.56 ? 'coin' : roll < 0.75 ? 'core' : 'glitch';
+            roll < 0.56 ? 'coin' : roll < 0.77 ? 'core' : 'glitch';
+          const comboBoost = (s.combo - 1) * 14;
           const fallSpeed =
-            kind === 'coin'
-              ? 175 + elapsedRatio * 85
+            (kind === 'coin'
+              ? 260 + elapsedRatio * 120
               : kind === 'core'
-              ? 205 + elapsedRatio * 95
-              : 225 + elapsedRatio * 115;
+              ? 305 + elapsedRatio * 135
+              : 340 + elapsedRatio * 155) + comboBoost;
+
+          // Prevent overlapping opposite-kind spawns near the top horizon
+          let spawnX = 42 + Math.random() * (CANVAS_W - 84);
+          const recentOpposite = s.entities.filter((e) => e.y < 95 && e.kind !== kind);
+          for (let attempt = 0; attempt < 5; attempt++) {
+            const clash = recentOpposite.some((e) => Math.abs(e.x - spawnX) < 58);
+            if (!clash) break;
+            spawnX = 42 + Math.random() * (CANVAS_W - 84);
+          }
+
+          if (kind !== 'glitch') {
+            s.collectiblesSpawned += 1;
+          }
 
           s.entities.push({
             id: s.nextEntityId++,
             kind,
-            x: 42 + Math.random() * (CANVAS_W - 84),
+            x: spawnX,
             y: -24,
             vy: fallSpeed,
-            radius: kind === 'core' ? 16 : 16,
+            radius: 17,
             phase: Math.random() * Math.PI * 2,
           });
         }
@@ -456,33 +494,44 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
         const remaining: FallingEntity[] = [];
         for (const ent of s.entities) {
           ent.y += ent.vy * dt;
-          ent.phase += dt * 5;
+          ent.phase += dt * 7;
 
-          const dx = ent.x - s.playerX;
-          const dy = ent.y - (robotY - 12);
-          const dist = Math.hypot(dx, dy);
-          if (dist < ent.radius + 36) {
+          const dxAbs = Math.abs(ent.x - s.playerX);
+          const dyRel = ent.y - robotY;
+          const hitPaddle =
+            dxAbs <= 66 + ent.radius * 0.45 && dyRel >= 24 && dyRel <= 68;
+          const hitChassis =
+            dxAbs <= 42 + ent.radius * 0.35 && dyRel >= -56 && dyRel <= 26;
+          const hitGlitch =
+            dxAbs <= 40 + ent.radius * 0.35 && Math.abs(dyRel + 4) <= 44;
+
+          if ((ent.kind === 'glitch' && hitGlitch) || (ent.kind !== 'glitch' && (hitPaddle || hitChassis))) {
             if (ent.kind === 'coin') {
               const gainCoins = 3;
               s.roundCoins += gainCoins;
+              s.collectiblesCaught += 1;
               s.score += 30 * s.combo;
               s.happyPulse = 0.35;
               sound.playFlashTick();
               spawnBurst(ent.x, ent.y, '#facc15', 10);
+              s.popups.push({ x: ent.x, y: ent.y - 10, vy: -64, life: 0.55, maxLife: 0.55, text: '+3', color: '#fde047' });
             } else if (ent.kind === 'core') {
               const gainCoins = 6;
               s.roundCoins += gainCoins;
+              s.collectiblesCaught += 1;
               s.combo = Math.min(4, s.combo + 1);
               s.score += 75 * s.combo;
               s.happyPulse = 0.5;
               sound.playOtaSuccess();
               spawnBurst(ent.x, ent.y, '#22d3ee', 14);
+              s.popups.push({ x: ent.x, y: ent.y - 10, vy: -72, life: 0.6, maxLife: 0.6, text: '+6 CORE', color: '#22d3ee' });
             } else {
               s.shields = Math.max(0, s.shields - 1);
               s.combo = 1;
               s.hitFlash = 0.35;
               sound.playAlarmTone();
               spawnBurst(ent.x, ent.y, '#f43f5e', 16);
+              s.popups.push({ x: ent.x, y: ent.y - 12, vy: -58, life: 0.65, maxLife: 0.65, text: '-1 SHIELD', color: '#fb7185' });
             }
             continue;
           }
@@ -517,7 +566,7 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
         }
 
         // Draw Robot at bottom horizon
-        const bob = Math.sin(now * 0.007) * 4;
+        const bob = Math.sin(now * 0.008) * 4;
         drawPixelRobot(s.playerX, robotY, bob, false, s.happyPulse, s.hitFlash);
 
         // Sync HUD every ~80ms
@@ -529,6 +578,11 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
           setHudShields(s.shields);
           setHudTimeLeft(Math.ceil(s.timeLeft));
           setHudCombo(s.combo);
+          setHudAccuracy(
+            s.collectiblesSpawned > 0
+              ? Math.min(100, Math.round((s.collectiblesCaught / s.collectiblesSpawned) * 100))
+              : 100
+          );
         }
 
         if (s.timeLeft <= 0 || s.shields <= 0) {
@@ -539,13 +593,12 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
           finishRound();
         }
       } else {
-        // Attract / Summary pose matching the screenshot
+        // Attract / Summary pose
         const attractX = phaseRef.current === 'TITLE_MENU' ? CANVAS_W * 0.72 : CANVAS_W * 0.5;
         const attractY = CANVAS_H - 150;
         const bob = Math.sin(now * 0.004) * 6;
         drawPixelRobot(attractX, attractY, bob, true, 1, 0);
 
-        // Gentle celebratory pixel confetti around robot on title/summary screen
         const sparkleColors = ['#facc15', '#22d3ee', '#a3e635', '#f472b6'];
         for (let i = 0; i < 14; i++) {
           const ang = (now * 0.0012) + (i * Math.PI * 2) / 14;
@@ -571,6 +624,21 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
       }
       ctx.globalAlpha = 1;
       s.particles = aliveParticles;
+
+      const alivePopups: CatchPopup[] = [];
+      for (const pop of s.popups) {
+        pop.life -= dt;
+        if (pop.life <= 0) continue;
+        pop.y += pop.vy * dt;
+        ctx.globalAlpha = Math.max(0, pop.life / pop.maxLife);
+        ctx.fillStyle = pop.color;
+        ctx.font = 'bold 13px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(pop.text, pop.x, pop.y);
+        alivePopups.push(pop);
+      }
+      ctx.globalAlpha = 1;
+      s.popups = alivePopups;
 
       rafId = requestAnimationFrame(step);
     };
@@ -616,7 +684,8 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
                 <span>{hudShields}/{MAX_SHIELDS}</span>
               </span>
               <span className="text-cyan-300">{hudTimeLeft}s</span>
-              {hudCombo > 1 && <span className="text-lime-300">{hudCombo}x</span>}
+              <span className="text-lime-300">{hudAccuracy}%</span>
+              {hudCombo > 1 && <span className="text-amber-300">{hudCombo}x</span>}
             </>
           )}
           <span className="text-slate-400 flex items-center gap-1">
@@ -637,7 +706,6 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
           className="w-full h-auto block touch-none cursor-crosshair select-none"
         />
 
-        {/* TITLE_MENU Overlay (Left side so Robot animates cleanly on right like screenshot) */}
         {phase === 'TITLE_MENU' && (
           <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/60 to-transparent flex items-center p-6 sm:p-10">
             <div className="max-w-sm space-y-4">
@@ -646,17 +714,17 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
                   NEON AI COMPANION
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
-                  Play directly inside ASSF to collect Gold Coins &amp; AI Cores up to{' '}
+                  High-speed Coin Rush inside ASSF! Collect Gold Coins &amp; Cyan Cores up to{' '}
                   <span className="font-mono font-bold text-amber-300">
                     {MAX_COIN_LIMIT} Coins
                   </span>{' '}
-                  for Cheat Codes &amp; Advanced AI.
+                  &amp; renew 15/15 Online AI Chats.
                 </p>
               </div>
 
               <div className="text-xs text-slate-400 space-y-1">
                 <div>Move: Arrow Keys / A &amp; D / Drag or Touch</div>
-                <div>Avoid red Glitch Spikes · 35-second rounds</div>
+                <div>Avoid red Glitch Spikes · Fast 25-second turbo rounds</div>
               </div>
 
               <div className="pt-1 flex items-center gap-3">
@@ -673,7 +741,6 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
           </div>
         )}
 
-        {/* ROUND_SUMMARY Overlay */}
         {phase === 'ROUND_SUMMARY' && lastSummary && (
           <div className="absolute inset-0 bg-slate-950/85 flex items-center justify-center p-6">
             <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-xl p-6 space-y-5 text-center">
@@ -681,27 +748,33 @@ export const NeonAiCompanionGame: React.FC<NeonAiCompanionGameProps> = ({
                 <h3 className="text-xl font-black text-lime-400">Round Complete</h3>
                 <p className="text-xs text-slate-300">
                   {lastSummary.capped
-                    ? `Coin tank is full at ${MAX_COIN_LIMIT}/${MAX_COIN_LIMIT} Coins — spend Coins in Advanced AI Console!`
-                    : `Collected +${lastSummary.rawCollected} in-game Coins (+${lastSummary.addedCoins} added to ASSF balance).`}
+                    ? `Wallet full at ${MAX_COIN_LIMIT}/${MAX_COIN_LIMIT} Coins · 15/15 Online Chats renewed!`
+                    : `Collected +${lastSummary.rawCollected} Coins (+${lastSummary.addedCoins} added) · 15/15 Online Chats renewed!`}
                 </p>
               </div>
 
-              <div className="grid grid-cols-3 gap-3 text-center">
-                <div className="p-3 rounded-lg bg-slate-950 border border-slate-800">
-                  <div className="text-[11px] text-slate-400">Score</div>
-                  <div className="text-base font-bold font-mono tabular-nums text-white mt-0.5">
+              <div className="grid grid-cols-4 gap-2 text-center">
+                <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">Score</div>
+                  <div className="text-sm font-bold font-mono tabular-nums text-white mt-0.5">
                     {lastSummary.score}
                   </div>
                 </div>
-                <div className="p-3 rounded-lg bg-slate-950 border border-slate-800">
-                  <div className="text-[11px] text-slate-400">Coin Wallet</div>
-                  <div className="text-base font-bold font-mono tabular-nums text-amber-300 mt-0.5">
+                <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">Accuracy</div>
+                  <div className="text-sm font-bold font-mono tabular-nums text-lime-300 mt-0.5">
+                    {lastSummary.accuracyPct}%
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">Coins</div>
+                  <div className="text-sm font-bold font-mono tabular-nums text-amber-300 mt-0.5">
                     {lastSummary.totalCoins}/{MAX_COIN_LIMIT}
                   </div>
                 </div>
-                <div className="p-3 rounded-lg bg-slate-950 border border-slate-800">
-                  <div className="text-[11px] text-slate-400">XP Earned</div>
-                  <div className="text-base font-bold font-mono tabular-nums text-cyan-300 mt-0.5">
+                <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                  <div className="text-[10px] text-slate-400">XP</div>
+                  <div className="text-sm font-bold font-mono tabular-nums text-cyan-300 mt-0.5">
                     +{lastSummary.xpEarned}
                   </div>
                 </div>

@@ -13,8 +13,7 @@ export interface ConnectedAppBridge {
   lastSyncedAt?: string;
 }
 
-export const PILLOWFORT_DEFAULT_URL =
-  'https://labs.google.com/pillowfort/title/448a6b14-b75d-4a8c-ba75-24b74ca5917a';
+export const PILLOWFORT_DEFAULT_URL = '';
 
 const STORAGE_KEY = 'assf_connected_apps_v1';
 
@@ -64,11 +63,7 @@ export function hasFullPowerConnectedApps(apps?: ConnectedAppBridge[] | null): b
 
 export function promptReferencesConnectedApp(prompt: string, apps?: ConnectedAppBridge[] | null): boolean {
   const lower = prompt.toLowerCase();
-  if (
-    /\b(connected\s*app|pillowfort|448a6b14|labs\.google\.com|full\s*power|use\s*(the|this|my)\s*app|point\s*to)\b/i.test(
-      lower
-    )
-  ) {
+  if (/\b(connected\s*app|full\s*power|use\s*(the|this|my)\s*app|point\s*to)\b/i.test(lower)) {
     return true;
   }
   const active = getActiveConnectedApps(apps);
@@ -112,7 +107,7 @@ export function buildConnectedAppFallbackResponse(
 
   const lower = prompt.toLowerCase().trim();
   const isAskingAboutConnection =
-    /\b(what\s+apps?\s+(?:are|is)\s+connected|connected\s+apps?|check\s+(?:my\s+)?app|pillowfort|448a6b14|use\s+full\s+power)\b/i.test(
+    /\b(what\s+apps?\s+(?:are|is)\s+connected|connected\s+apps?|check\s+(?:my\s+)?app|use\s+full\s+power)\b/i.test(
       lower
     ) && !/\b(make|create|build|generate)\s+.*\b(video|photo|image|website|store|poster|report)\b/i.test(lower);
 

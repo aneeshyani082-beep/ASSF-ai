@@ -31,6 +31,8 @@ import {
   Minimize2,
   Film,
   X,
+  Play,
+  Pause,
 } from 'lucide-react';
 
 interface InlinePhotoCardProps {
@@ -65,8 +67,10 @@ export const InlinePhotoCard: React.FC<InlinePhotoCardProps> = ({ photo, onAnima
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isLiveMotion, setIsLiveMotion] = useState(true);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fullscreenCanvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -101,8 +105,85 @@ export const InlinePhotoCard: React.FC<InlinePhotoCardProps> = ({ photo, onAnima
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    renderRealisticPhotoToCanvas(canvas, effectivePhoto, resolution);
-  }, [effectivePhoto, resolution]);
+    let cancelled = false;
+    let rafId = 0;
+
+    const setupBaseAndAnimate = async () => {
+      if (!baseCanvasRef.current && typeof document !== 'undefined') {
+        baseCanvasRef.current = document.createElement('canvas');
+      }
+      const targetBase = isLiveMotion && baseCanvasRef.current ? baseCanvasRef.current : canvas;
+      await renderRealisticPhotoToCanvas(targetBase, effectivePhoto, resolution);
+      if (cancelled) return;
+
+      if (!isLiveMotion) return;
+
+      const palette = effectivePhoto.paletteColors || getLightingPalette(lighting, effectivePhoto.theme);
+      const accent = palette[2] || '#22d3ee';
+      const highlight = palette[3] || '#fde68a';
+      let lastDraw = 0;
+
+      const drawLiveFrame = (now: number) => {
+        if (cancelled) return;
+        rafId = requestAnimationFrame(drawLiveFrame);
+        if (now - lastDraw < 40) return;
+        lastDraw = now;
+
+        const w = targetBase.width || 1280;
+        const h = targetBase.height || 720;
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        const t = now * 0.001;
+        const zoom = 1 + (Math.sin(t * 0.9) * 0.5 + 0.5) * 0.025;
+        const panX = Math.sin(t * 0.55) * (w * 0.008);
+        const panY = Math.cos(t * 0.45) * (h * 0.006);
+
+        ctx.clearRect(0, 0, w, h);
+        ctx.save();
+        ctx.translate(w / 2 + panX, h / 2 + panY);
+        ctx.scale(zoom, zoom);
+        ctx.drawImage(targetBase, -w / 2, -h / 2, w, h);
+        ctx.restore();
+
+        // Living shimmer light sweep & glowing floating motes
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        const sweepX = ((t * 0.14) % 1.4 - 0.2) * w;
+        const sweepGrad = ctx.createLinearGradient(sweepX - w * 0.12, 0, sweepX + w * 0.12, h);
+        sweepGrad.addColorStop(0, 'rgba(0,0,0,0)');
+        sweepGrad.addColorStop(0.5, highlight);
+        sweepGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = 0.09;
+        ctx.fillStyle = sweepGrad;
+        ctx.fillRect(0, 0, w, h);
+
+        for (let i = 0; i < 14; i++) {
+          const px = ((i * 197 + t * (16 + (i % 4) * 5)) % w + w) % w;
+          const py = ((i * 113 - t * (12 + (i % 3) * 6)) % (h * 0.85) + h * 0.85) % (h * 0.85);
+          const pr = (2.2 + (i % 3) * 1.4) * (w / 1280);
+          ctx.globalAlpha = 0.22 + Math.sin(t * 2.4 + i) * 0.14;
+          ctx.fillStyle = i % 2 === 0 ? highlight : accent;
+          ctx.beginPath();
+          ctx.arc(px, py, pr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      };
+
+      rafId = requestAnimationFrame(drawLiveFrame);
+    };
+
+    setupBaseAndAnimate();
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [effectivePhoto, resolution, isLiveMotion, lighting]);
 
   useEffect(() => {
     if (!isFullscreen) return;
@@ -230,6 +311,20 @@ export const InlinePhotoCard: React.FC<InlinePhotoCardProps> = ({ photo, onAnima
             title="Cycle Aspect Ratio"
           >
             {aspect}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsLiveMotion((v) => !v)}
+            className={`px-2 py-1 rounded border text-[11px] font-semibold flex items-center gap-1 ${
+              isLiveMotion
+                ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
+                : 'bg-slate-900 border-slate-700 text-slate-300'
+            }`}
+            title="Toggle Live Motion animation on generated image"
+          >
+            {isLiveMotion ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+            <span>{isLiveMotion ? 'Live Motion ON' : 'Static'}</span>
           </button>
 
           <button

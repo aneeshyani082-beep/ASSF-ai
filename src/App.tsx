@@ -57,8 +57,11 @@ import {
 import {
   MAX_COIN_LIMIT,
   GAME_ENTRY_COIN_BONUS,
+  ONLINE_CHAT_COIN_COST,
   CHEAT_CODE_COIN_COST,
+  MAX_ONLINE_CHATS_LIMIT,
   clampCoins,
+  clampOnlineChatCount,
   GAME_BOOSTERS,
   loadPillowfortGameState,
   savePillowfortGameState,
@@ -294,6 +297,7 @@ export default function App() {
       const nextState: PillowfortGameState = {
         ...prev,
         coins: nextCoins,
+        onlineChatCount: 0,
         xp: nextXp,
         level: nextLevel,
         streak: isCorrect ? prev.streak + 1 : 0,
@@ -304,9 +308,9 @@ export default function App() {
             label:
               actualAdded > 0
                 ? isCorrect
-                  ? `Mastered: ${quest.title}`
-                  : `Practiced: ${quest.title}`
-                : `${quest.title} (150 Coin Limit)`,
+                  ? `Mastered: ${quest.title} (15 Chats Renewed)`
+                  : `Practiced: ${quest.title} (15 Chats Renewed)`
+                : `${quest.title} (150 Cap · 15 Chats Renewed)`,
             delta: actualAdded,
             timestamp: new Date().toLocaleTimeString(),
           },
@@ -316,13 +320,14 @@ export default function App() {
       gameStateRef.current = nextState;
       return nextState;
     });
+    setGameEntryNotice(`Challenge complete! 15/15 Online AI Chats renewed.`);
   }, []);
 
   const handleEarnArcadeCoins = useCallback(
     (
       earnedCoins: number,
       earnedXp: number,
-      sourceLabel = 'Neon AI Companion Round'
+      sourceLabel = 'AI Game Reward'
     ): { addedCoins: number; totalCoins: number; capped: boolean } => {
       const current = gameStateRef.current;
       const roomLeft = Math.max(0, MAX_COIN_LIMIT - current.coins);
@@ -333,13 +338,14 @@ export default function App() {
       const nextState: PillowfortGameState = {
         ...current,
         coins: nextCoins,
+        onlineChatCount: 0,
         xp: nextXp,
         level: nextLevel,
         streak: addedCoins > 0 ? current.streak + 1 : current.streak,
         history: [
           {
             id: `arcade-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            label: addedCoins > 0 ? sourceLabel : `${sourceLabel} (150 Max Cap)`,
+            label: addedCoins > 0 ? `${sourceLabel} · 15 Chats Renewed` : `${sourceLabel} (150 Cap · 15 Chats Renewed)`,
             delta: addedCoins,
             timestamp: new Date().toLocaleTimeString(),
           },
@@ -349,9 +355,13 @@ export default function App() {
       gameStateRef.current = nextState;
       setGameState(nextState);
       if (addedCoins > 0) {
-        setGameEntryNotice(`+${addedCoins} Coins earned in Neon AI Companion (${nextCoins}/${MAX_COIN_LIMIT} Coins)`);
+        setGameEntryNotice(
+          `+${addedCoins} Coins (${nextCoins}/${MAX_COIN_LIMIT} Coins) · ${MAX_ONLINE_CHATS_LIMIT}/${MAX_ONLINE_CHATS_LIMIT} Online Chats renewed!`
+        );
       } else {
-        setGameEntryNotice(`Coin collection limit reached (${MAX_COIN_LIMIT}/${MAX_COIN_LIMIT} Max)`);
+        setGameEntryNotice(
+          `Coin cap full (${MAX_COIN_LIMIT}/${MAX_COIN_LIMIT}) · ${MAX_ONLINE_CHATS_LIMIT}/${MAX_ONLINE_CHATS_LIMIT} Online Chats renewed!`
+        );
       }
       return { addedCoins, totalCoins: nextCoins, capped: roomLeft === 0 };
     },
@@ -359,32 +369,27 @@ export default function App() {
   );
 
   const handleAwardSolveCoins = useCallback(
-    (cheatMode: AssfCheatCodeMode, usedPillowfort: boolean): { delta: number; totalCoins: number } => {
+    (
+      cheatMode: AssfCheatCodeMode,
+      usedConnectedContext: boolean,
+      isSlashCommand = false
+    ): { delta: number; totalCoins: number } => {
       const current = gameStateRef.current;
-      const hasArmedCharge =
-        current.boostersArmed &&
-        ((cheatMode !== 'default' && (current.boosterCharges['cheat-efficiency'] || 0) > 0) ||
-          (usedPillowfort && (current.boosterCharges['pillowfort-combo'] || 0) > 0) ||
-          (cheatMode !== 'default' && (current.boosterCharges['ultra-overclock'] || 0) > 0));
-
-      const plannedSpend =
-        cheatMode !== 'default'
-          ? CHEAT_CODE_COIN_COST
-          : hasArmedCharge
-          ? 5
-          : 0;
+      const usesSlashCheat = isSlashCommand || cheatMode !== 'default';
+      const plannedSpend = usesSlashCheat ? CHEAT_CODE_COIN_COST : ONLINE_CHAT_COIN_COST;
       const actualDeducted = Math.min(current.coins, plannedSpend);
       const nextCoins = clampCoins(current.coins - actualDeducted);
+      const nextOnlineCount = clampOnlineChatCount((current.onlineChatCount || 0) + 1);
 
       const nextCharges = { ...current.boosterCharges };
       if (current.boostersArmed) {
-        if (cheatMode !== 'default' && nextCharges['cheat-efficiency'] > 0) {
+        if (usesSlashCheat && nextCharges['cheat-efficiency'] > 0) {
           nextCharges['cheat-efficiency'] -= 1;
         }
-        if (usedPillowfort && nextCharges['pillowfort-combo'] > 0) {
+        if (usedConnectedContext && nextCharges['pillowfort-combo'] > 0) {
           nextCharges['pillowfort-combo'] -= 1;
         }
-        if (cheatMode !== 'default' && nextCharges['ultra-overclock'] > 0) {
+        if (usesSlashCheat && nextCharges['ultra-overclock'] > 0) {
           nextCharges['ultra-overclock'] -= 1;
         }
       }
@@ -393,25 +398,22 @@ export default function App() {
       const nextState: PillowfortGameState = {
         ...current,
         coins: nextCoins,
+        onlineChatCount: nextOnlineCount,
         xp: nextXp,
         level: Math.max(1, Math.floor(nextXp / 250) + 1),
         totalSolvedWithAi: current.totalSolvedWithAi + 1,
         boosterCharges: nextCharges,
-        history:
-          actualDeducted > 0
-            ? [
-                {
-                  id: `use-${Date.now()}`,
-                  label:
-                    cheatMode !== 'default'
-                      ? `Used ${cheatMode} Cheat Code`
-                      : 'Used Coin Boosted AI',
-                  delta: -actualDeducted,
-                  timestamp: new Date().toLocaleTimeString(),
-                },
-                ...current.history.slice(0, 19),
-              ]
-            : current.history,
+        history: [
+          {
+            id: `use-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            label: usesSlashCheat
+              ? `Cheat Chat (${cheatMode !== 'default' ? `/${cheatMode}` : '/command'} · Chat ${nextOnlineCount}/${MAX_ONLINE_CHATS_LIMIT})`
+              : `Online AI Chat (${nextOnlineCount}/${MAX_ONLINE_CHATS_LIMIT})`,
+            delta: -actualDeducted,
+            timestamp: new Date().toLocaleTimeString(),
+          },
+          ...current.history.slice(0, 19),
+        ],
       };
       gameStateRef.current = nextState;
       setGameState(nextState);
@@ -1315,6 +1317,7 @@ export default function App() {
                   onAwardSolveCoins={handleAwardSolveCoins}
                   onQuickBuyBooster={handleBuyBooster}
                   onOpenGameTab={() => setActiveTab('game')}
+                  onConnectOnline={() => setIsAirGapped(false)}
                 />
               )}
 

@@ -318,13 +318,14 @@ export function detectAccuratePhotoIntent(promptText: string): boolean {
   if (/\b(website|web app|webapp|store|shop|ecommerce|flowchart|diagram|schematic|whitepaper|executive report|market study)\b/.test(lower)) {
     return false;
   }
-  if (/\?$|\b(explain|what is|who is|who built|who invented|when was|where is|why does|how does|tell me|calculate|convert|debug|write code|python code|c\+\+ code|java code)\b/.test(lower)) {
+
+  const verb = /\b(make|create|build|generate|draw|render|design|produce|paint|shoot|craft|give|show|imagine|visualize|take|turn|animate)\b/.test(lower);
+  const photoNoun = /\b(photo|photos|photograph|photographs|pic|pics|picture|pictures|image|images|live image|live photo|live picture|wallpaper|portrait|landscape|snapshot|artwork|art|illustration|selfie|thumbnail|cover|scenery|scene|headshot|avatar|4k|8k|hd|photorealistic|realistic)\b/i.test(lower);
+  const explicitPhoto = /\b(ai photo|ai image|live image|live photo|live picture|realistic photo|realistic image|realistic picture|4k photo|hd photo|generate photo|create image|make image|make photo|make picture|create picture|photo of|picture of|image of|pic of|portrait of|wallpaper of|draw a|draw an|paint a|paint an)\b/.test(lower);
+
+  if (/\b(explain|what is|who is|who built|who invented|when was|where is|why does|how does|tell me|calculate|convert|debug|write code|python code|c\+\+ code|java code)\b/.test(lower) && !explicitPhoto) {
     return false;
   }
-
-  const verb = /\b(make|create|build|generate|draw|render|design|produce|paint|shoot|craft|give|show|imagine|visualize|take|turn)\b/.test(lower);
-  const photoNoun = /\b(photo|photos|photograph|photographs|pic|pics|picture|pictures|image|images|wallpaper|portrait|landscape|snapshot|artwork|art|illustration|selfie|thumbnail|cover|scenery|scene|headshot|avatar|4k|8k|hd|photorealistic|realistic)\b/i.test(lower);
-  const explicitPhoto = /\b(ai photo|ai image|realistic photo|realistic image|realistic picture|4k photo|hd photo|generate photo|create image|make image|make photo|make picture|create picture|photo of|picture of|image of|pic of|portrait of|wallpaper of|draw a|draw an|paint a|paint an)\b/.test(lower);
 
   if (explicitPhoto || (verb && photoNoun)) return true;
 
@@ -346,12 +347,12 @@ export function detectAccurateVideoIntent(promptText: string): boolean {
   if (/\b(website|web app|webapp|store|shop|ecommerce|landing page|dashboard)\b/.test(lower) && !/\b(video|reel|trailer|commercial|promo)\b/.test(lower)) {
     return false;
   }
-  if (/\?$|\b(explain|what is|who invented|how does|calculate|convert|debug)\b/.test(lower)) {
+  const verb = /\b(make|create|build|generate|produce|render|animate|design|craft|direct|shoot|turn|show|give|want|need|do|compose|prepare|imagine|visualize)\b/.test(lower);
+  const videoNoun = /\b(video|videos|live video|live clip|live reel|reel|reels|short|shorts|trailer|commercial|promo|explainer|animation|animated|anime|cartoon|storyboard|clip|clips|cinema|film|movie|motion|documentary|timelapse|music video|vlog|intro|outro)\b/.test(lower);
+  const explicitVideo = /\b(ai video|live video|live clip|live reel|original video|text to video|image to video|animate this|animate the|make a movie|realistic video|video of|video about|video for|movie of|film of|cartoon of|animation of|anime of|clip of|reel of|short film|timelapse of|slow motion of)\b/.test(lower);
+  if (/\b(explain|what is|who invented|how does|calculate|convert|debug)\b/.test(lower) && !explicitVideo) {
     return false;
   }
-  const verb = /\b(make|create|build|generate|produce|render|animate|design|craft|direct|shoot|turn|show|give|want|need|do|compose|prepare|imagine|visualize)\b/.test(lower);
-  const videoNoun = /\b(video|videos|reel|reels|short|shorts|trailer|commercial|promo|explainer|animation|animated|anime|cartoon|storyboard|clip|clips|cinema|film|movie|motion|documentary|timelapse|music video|vlog|intro|outro)\b/.test(lower);
-  const explicitVideo = /\b(ai video|original video|text to video|image to video|animate this|animate the|make a movie|realistic video|video of|video about|video for|movie of|film of|cartoon of|animation of|anime of|clip of|reel of|short film|timelapse of|slow motion of)\b/.test(lower);
   return explicitVideo || (verb && videoNoun);
 }
 
@@ -841,7 +842,14 @@ export function buildSubjectArtworkGroup(
       </g>`;
 
     default:
-      return '';
+      return `<g transform="translate(640, 395)">
+        <circle cx="0" cy="0" r="155" fill="${heroColor}" opacity="0.24" filter="url(#soft_${uid})"/>
+        <ellipse cx="0" cy="145" rx="170" ry="22" fill="#020617" opacity="0.58"/>
+        <polygon points="0,-138 118,-36 74,108 -74,108 -118,-36" fill="url(#hero_${uid})" stroke="${highlight}" stroke-width="2.5" opacity="0.92"/>
+        <polygon points="0,-96 74,-22 46,68 -46,68 -74,-22" fill="#090d1a" stroke="${heroColor}" stroke-width="2" opacity="0.88"/>
+        <circle cx="0" cy="-12" r="34" fill="${highlight}" opacity="0.82" filter="url(#soft_${uid})"/>
+        <circle cx="0" cy="-12" r="18" fill="#fffbeb" opacity="0.95"/>
+      </g>`;
   }
 }
 

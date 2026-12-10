@@ -107,8 +107,12 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
   const stopPlaybackAudio = useCallback(() => {
     stopAudioRef.current?.();
     stopAudioRef.current = null;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // Ignore TTS cancel block
     }
   }, []);
 
@@ -150,21 +154,40 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
         lastSpokenSceneRef.current = sceneIdx;
         const sc = effectiveProject.scenes[sceneIdx];
         if (sc?.voiceover && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
-          const u = new SpeechSynthesisUtterance(sc.voiceover);
-          u.rate = 1.05;
-          window.speechSynthesis.speak(u);
+          try {
+            window.speechSynthesis.cancel();
+            const u = new SpeechSynthesisUtterance(sc.voiceover);
+            u.rate = 1.05;
+            window.speechSynthesis.speak(u);
+          } catch {
+            // Ignore TTS errors
+          }
         }
       }
     },
     [aspect, effectiveProject, activeSceneIdx, isPlaying, voiceOverOn, showSubtitles, hudMode, colorGrade]
   );
 
+  // Silent ambient live video motion preview even before hitting Play (with audio)
   useEffect(() => {
-    if (!isPlaying) {
-      drawAt(elapsedRef.current);
-    }
-  }, [isPlaying, drawAt]);
+    if (isPlaying || webmUrl) return;
+    let rafId = 0;
+    let prev = performance.now();
+    let lastDraw = 0;
+
+    const idleTick = (now: number) => {
+      rafId = requestAnimationFrame(idleTick);
+      const dt = Math.min(0.05, (now - prev) / 1000);
+      prev = now;
+      elapsedRef.current = (elapsedRef.current + dt) % Math.max(2, totalSec);
+      if (now - lastDraw >= 45) {
+        lastDraw = now;
+        drawAt(elapsedRef.current);
+      }
+    };
+    rafId = requestAnimationFrame(idleTick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying, webmUrl, totalSec, drawAt]);
 
   useEffect(() => {
     if (!isPlaying) {

@@ -609,7 +609,7 @@ export const GuiderVideoStudio: React.FC<GuiderVideoStudioProps> = ({
         {
           id: `ga-${Date.now() + 1}`,
           sender: 'guider',
-          text: 'Fahadsha — the creator of ASSF and founder of ASSF Technology — is an entrepreneur working on different up-growing, futuristic modes of system development.',
+          text: 'Fahadsha created me to help all humanity with free source — built to help humans without demanding any money or anything. As founder of ASSF Technology, Fahadsha builds futuristic, human-first autonomous systems for everyone.',
         },
       ]);
       return;
@@ -619,6 +619,7 @@ export const GuiderVideoStudio: React.FC<GuiderVideoStudioProps> = ({
       lower.includes('who created') ||
       lower.includes('who made') ||
       lower.includes('who built') ||
+      lower.includes('making of assf') ||
       lower.includes('created by') ||
       lower.includes('creation') ||
       lower.includes('creator') ||
@@ -630,7 +631,7 @@ export const GuiderVideoStudio: React.FC<GuiderVideoStudioProps> = ({
         {
           id: `ga-${Date.now() + 1}`,
           sender: 'guider',
-          text: 'ASSF was created by Fahadsha and ASSF Technology, powered by Gemini Argon. Fahadsha is an entrepreneur working on different up-growing, futuristic modes of system development.',
+          text: 'ASSF AI was made to help humans without demanding any money or anything. Fahadsha created me to help all humanity with free source through ASSF Technology.',
         },
       ]);
       return;

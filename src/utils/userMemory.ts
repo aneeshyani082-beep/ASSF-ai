@@ -291,6 +291,7 @@ export function matchCreatorInquiry(prompt: string): {
     .replace(/\bcreater\b/g, 'creator')
     .replace(/\bcreter\b/g, 'creator')
     .replace(/\bfounder\b/g, 'creator')
+    .replace(/\bsouce\b/g, 'source')
     .replace(/\bfahad\s*sha\b/g, 'fahadsha')
     .replace(/\bu\b/g, 'you');
 
@@ -302,26 +303,59 @@ export function matchCreatorInquiry(prompt: string): {
 
   if (asksSpecificCreatorBio) {
     return {
-      text: 'Fahadsha — the creator of ASSF and founder of ASSF Technology — is an entrepreneur working on different up-growing, futuristic modes of system development, spanning autonomous edge AI, self-updating silicon frameworks, and next-generation multimodal computing.',
+      text: 'Fahadsha created me to help all humanity with free source — built to help humans without demanding any money or anything. As the creator of ASSF and founder of ASSF Technology, Fahadsha works on futuristic, open, human-first autonomous systems designed for everyone.',
       toolsUsed: ['Instant Identity Core (<1ms)'],
       category: 'General',
     };
   }
 
-  const asksWhoBuiltAssf =
-    /\b(who\s+(created|made|built|developed|designed|owns|powers)\s+(you|assf|this\s*(ai|app|system))|created\s+by|made\s+by|creator\s+of\s+assf|about\s+(the\s+)?creation|assf\s+creation|your\s+creator|assf\s+technology)\b/i.test(
+  const asksWhoBuiltOrMakingAssf =
+    /\b(making\s+of\s+assf|how\s+was\s+assf\s+(made|created|built)|why\s+(was|is)\s+assf\s+(made|created|built)|purpose\s+of\s+assf|who\s+(created|made|built|developed|designed|owns|powers)\s+(you|assf|this\s*(ai|app|system))|created\s+by|made\s+by|creator\s+of\s+assf|about\s+(the\s+)?creation|assf\s+creation|your\s+creator|assf\s+technology|free\s+source.*assf)\b/i.test(
       normalized
     );
 
-  if (asksWhoBuiltAssf) {
+  if (asksWhoBuiltOrMakingAssf) {
     return {
-      text: 'ASSF was created by Fahadsha and ASSF Technology, powered by Gemini Argon. Fahadsha is an entrepreneur working on different up-growing, futuristic modes of system development.',
+      text: 'ASSF AI was made to help humans without demanding any money or anything. Fahadsha created me to help all humanity with free source, bringing open, futuristic AI assistance to everyone freely through ASSF Technology.',
       toolsUsed: ['Instant Identity Core (<1ms)'],
       category: 'General',
     };
   }
 
   return null;
+}
+
+export function matchCodeShareRestriction(prompt: string): {
+  text: string;
+  toolsUsed: string[];
+  category: string;
+} | null {
+  const clean = prompt.trim();
+  const lower = clean.toLowerCase();
+  if (!lower) return null;
+
+  // Allow requests explicitly asking to build software/programs using Python
+  if (
+    /\bpython\b/i.test(lower) &&
+    /\b(build|make|create|write|software|app|program|tool|script|automation)\b/i.test(lower)
+  ) {
+    return null;
+  }
+
+  const asksToShareCode =
+    /\b(share|give|show|send|reveal|leak|tell|what\s+is|see|copy|paste|download|export)\b.*\b(your\s+|this\s+|app\s+|assf\s+|source\s+|system\s+)?code\b/i.test(
+      lower
+    ) ||
+    /\b(source\s*code|app\s*code|assf\s*code|your\s*code)\b/i.test(lower) ||
+    /^(code|share code|give code|show code)[?!.]*$/i.test(lower);
+
+  if (!asksToShareCode) return null;
+
+  return {
+    text: "I can't share with you sorry. Any other helpful thing, or I can help you to build a software you like using Python!",
+    toolsUsed: ['Code Access Policy'],
+    category: 'General',
+  };
 }
 
 export function buildAccurateCompanionResponse(
@@ -335,6 +369,9 @@ export function buildAccurateCompanionResponse(
 } | null {
   const creatorHit = matchCreatorInquiry(prompt);
   if (creatorHit) return creatorHit;
+
+  const codeGuardHit = matchCodeShareRestriction(prompt);
+  if (codeGuardHit) return codeGuardHit;
 
   const lower = prompt.toLowerCase().trim();
   if (!lower) return null;

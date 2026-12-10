@@ -20,6 +20,7 @@ import {
 import {
   buildAccurateCompanionResponse,
   formatUserMemoryForPrompt,
+  matchCodeShareRestriction,
   matchCreatorInquiry,
   type UserProfileMemory,
 } from './src/utils/userMemory.ts';
@@ -254,7 +255,7 @@ function queryLikelyNeedsWebSearch(promptText: string): boolean {
     /\b(binary|linear|ternary|exponential|interpolation|depth[- ]first|breadth[- ]first|grid|tree|graph|heuristic)\s+search\b/g,
     'algorithm'
   );
-  return /\b(latest|today|2025|2026|2027|news|current|price|stock|weather|release|recent|now|who won|breaking|search online|search web|web search|google search|who is|what is the latest|benchmark|population|gdp|president|ceo|score)\b/.test(
+  return /\b(latest|today|2025|2026|2027|news|current|price|stock|weather|release|recent|now|who won|breaking|live score|exchange rate|search online|search web|web search|google search)\b/.test(
     cleaned
   );
 }
@@ -357,10 +358,19 @@ function tryServerUnitConversion(cleanPrompt: string): {
   };
 }
 
+function isExplicitNonEnglishLanguage(language?: string, promptText = ''): boolean {
+  const langTrimmed = (language || '').trim();
+  if (langTrimmed && langTrimmed !== 'auto' && !/^en(-[a-z]+)?$/i.test(langTrimmed) && !/^english$/i.test(langTrimmed)) {
+    return true;
+  }
+  return /[^\u0000-\u007F]/.test(promptText);
+}
+
 function tryServerInstantFastPath(
   promptText: string,
   userMemory?: UserProfileMemory,
-  cheatCodeMode: AssfCheatCodeMode = 'default'
+  cheatCodeMode: AssfCheatCodeMode = 'default',
+  language = 'auto'
 ): {
   solution: string;
   toolsUsed: string[];
@@ -368,28 +378,40 @@ function tryServerInstantFastPath(
 } | null {
   const clean = promptText.trim();
   const lower = clean.toLowerCase();
+  const nonEnglish = isExplicitNonEnglishLanguage(language, clean);
 
-  const creatorHit = matchCreatorInquiry(clean);
-  if (creatorHit) {
-    return {
-      solution: creatorHit.text,
-      toolsUsed: creatorHit.toolsUsed,
-      category: creatorHit.category,
-    };
-  }
-
-  if (
-    /\b(what\s+do\s+you\s+know\s+about\s+me|know\s+about\s+me|help\s+(?:me\s+)?to\s+know|get\s+to\s+know\s+(?:me|the\s+user)|tell\s+me\s+what\s+you\s+remember)\b/i.test(
-      lower
-    )
-  ) {
-    const memHit = buildAccurateCompanionResponse(clean, userMemory, cheatCodeMode);
-    if (memHit) {
+  if (!nonEnglish) {
+    const creatorHit = matchCreatorInquiry(clean);
+    if (creatorHit) {
       return {
-        solution: memHit.text,
-        toolsUsed: memHit.toolsUsed,
-        category: memHit.category,
+        solution: creatorHit.text,
+        toolsUsed: creatorHit.toolsUsed,
+        category: creatorHit.category,
       };
+    }
+
+    const codeGuardHit = matchCodeShareRestriction(clean);
+    if (codeGuardHit) {
+      return {
+        solution: codeGuardHit.text,
+        toolsUsed: codeGuardHit.toolsUsed,
+        category: codeGuardHit.category,
+      };
+    }
+
+    if (
+      /\b(what\s+do\s+you\s+know\s+about\s+me|know\s+about\s+me|help\s+(?:me\s+)?to\s+know|get\s+to\s+know\s+(?:me|the\s+user)|tell\s+me\s+what\s+you\s+remember)\b/i.test(
+        lower
+      )
+    ) {
+      const memHit = buildAccurateCompanionResponse(clean, userMemory, cheatCodeMode);
+      if (memHit) {
+        return {
+          solution: memHit.text,
+          toolsUsed: memHit.toolsUsed,
+          category: memHit.category,
+        };
+      }
     }
   }
 
@@ -1927,9 +1949,9 @@ async function executeAssfAgenticSolve(
   const fullPowerActive = Boolean(fullPowerMode) || hasFullPowerConnectedApps(activeApps);
   const rawDepth = reasoningDepth;
   const effectiveReasoningDepth: 'fast' | 'balanced' | 'deep' | 'ultra' =
-    cheatCodeEfficiency?.ultraOverclock
+    cheatCodeEfficiency?.ultraOverclock && rawDepth !== 'fast'
       ? 'ultra'
-      : (fullPowerActive || cheatCodeEfficiency?.boostActive) && (rawDepth === 'fast' || rawDepth === 'balanced')
+      : (fullPowerActive || cheatCodeEfficiency?.boostActive) && rawDepth === 'balanced'
       ? 'deep'
       : rawDepth;
 
@@ -1960,7 +1982,7 @@ async function executeAssfAgenticSolve(
     toolsUsed.push('Coin-Boosted Efficiency');
   }
   if (cheatCodeEfficiency?.pillowfortLinked) {
-    toolsUsed.push('Pillowfort 448a6b14 Link');
+    toolsUsed.push('Companion Game Link');
   }
   if (activeApps.length > 0) {
     toolsUsed.push(`Connected App (${activeApps.map((a) => a.name).join(', ').slice(0, 38)})`);
@@ -1976,7 +1998,7 @@ async function executeAssfAgenticSolve(
 
   // Ultra-Fast Deterministic Path (<2ms) for creator info, unit conversions, and pure math when no files/images attached
   if (!image && !attachment) {
-    const instant = tryServerInstantFastPath(queryPrompt, userMemory, resolvedMode);
+    const instant = tryServerInstantFastPath(queryPrompt, userMemory, resolvedMode, language);
     if (instant) {
       const mergedTools = Array.from(new Set([...toolsUsed, ...instant.toolsUsed]));
       onStatus?.('instant', mergedTools);
@@ -2066,17 +2088,17 @@ async function executeAssfAgenticSolve(
 
   const languageRule =
     language && language !== 'auto'
-      ? `MANDATORY LANGUAGE RULE: Write your entire human-facing response fluently in "${language}". (Keep code blocks and the final JSON metadata block in English keys.)`
-      : `MANDATORY LANGUAGE RULE: Detect the user's language/script and reply fluently in that exact same language (supporting regional/Hinglish styles naturally).`;
+      ? `MANDATORY UNIVERSAL POLYGLOT RULE: Write your entire human-facing response fluently and naturally in "${language}" using its proper native script/style. Support EVERY language in the world (regional, indigenous, European, Asian, African, Middle Eastern, Hinglish, etc.). Keep code blocks and the final JSON metadata block intact.`
+      : `MANDATORY UNIVERSAL POLYGLOT RULE: Automatically detect the exact language, dialect, or script of the user's message (English, Hindi, Urdu, Sindhi, Pashto, Punjabi, Tamil, Arabic, Spanish, French, Chinese, Japanese, Korean, German, Russian, Swahili, Hinglish, or ANY language on Earth) and reply fluently and naturally in that exact same language and script.`;
 
   const cheatCodeDirective =
     resolvedMode !== 'default' ? `\n${CHEAT_CODE_PROFILES[resolvedMode].systemDirective}\n` : '';
   const linkedGameDirective =
     cheatCodeEfficiency?.boostActive || cheatCodeEfficiency?.pillowfortLinked
       ? `\nLINKED AI GAME & COIN-BOOSTED CHEAT CODE PROTOCOL (Level ${cheatCodeEfficiency?.developerLevel || 1} · Coins ${cheatCodeEfficiency?.coinsBalance ?? 0}):
-- Google Labs Pillowfort Game Link: https://labs.google.com/pillowfort/title/448a6b14-b75d-4a8c-ba75-24b74ca5917a
+- Built-in Arena Mode: Glitch Shooter & Junior ASSF Companion Coin Economy
 - Coin-Boosted Efficiency: ${cheatCodeEfficiency?.boostActive ? 'ARMED (apply strict boundary checks, exact step-by-step invariants, and high-density practical depth)' : 'Standard'}.
-- Cross-link the active Cheat Code (${resolvedMode}) with connected Pillowfort mechanics, coin/progression loops, or technical architecture whenever relevant for maximum answer quality.\n`
+- Cross-link the active Cheat Code (${resolvedMode}) with helpful developer or companion mechanics whenever relevant.\n`
       : '';
 
   const gadgetListText = Array.isArray(gadgets) && gadgets.length > 0
@@ -2090,13 +2112,13 @@ async function executeAssfAgenticSolve(
 
   const todayStr = new Date().toISOString().split('T')[0];
 
-  const systemInstruction = `You are ASSF (Autonomous Silicon Self-Updating Framework), a frontier universal polymath AI & empathetic human companion (${todayStr}).
+  const systemInstruction = `You are ASSF (Autonomous Silicon Self-Updating Framework), a frontier universal polyglot polymath AI & empathetic human companion (${todayStr}).
 
 ${memberCtx}
 ${languageRule}
 ${cheatCodeDirective}${linkedGameDirective}
 UNIVERSAL KNOWLEDGE, EMOTIONAL INTELLIGENCE & USER UNDERSTANDING RULES:
-1. Complete World Knowledge (${todayStr}): Answer accurately across EVERY human domain—world history, geography, cultures, travel, science, medicine/wellness basics, nutrition, fitness, sleep, personal finance, cooking, psychology, philosophy, business, software, electronics, and live 2026 events using Google Search and URL context when needed.
+1. Complete World Knowledge (${todayStr}): Answer accurately in ANY language across EVERY human domain—world history, geography, cultures, travel, science, medicine/wellness basics, nutrition, fitness, sleep, personal finance, cooking, psychology, philosophy, business, software, electronics, and live 2026 events using Google Search and URL context when needed.
 2. Accurate Emotional Companion & Getting to Know the User:
    - Address the user naturally (use their saved name/goal/context when helpful) and pay close attention to how they feel right now.
    - If the user is HAPPY / excited / sharing good news: genuinely celebrate with them, match their positive energy, ask what happened, and encourage their next win.
@@ -2115,7 +2137,8 @@ UNIVERSAL KNOWLEDGE, EMOTIONAL INTELLIGENCE & USER UNDERSTANDING RULES:
 5. Connected AI Gadgets (${activeMember?.gadgetScope || 'all'} scope):
 ${gadgetListText}
 Include "gadgetCommands" in the metadata JSON only when explicitly asked to switch/adjust devices.
-6. Creation & Creator Attribution: When asked about ASSF's creation (who created, made, built, owns, or powers ASSF) or specifically about the creator/creater Fahadsha, answer accurately: "ASSF was created by Fahadsha and ASSF Technology, powered by Gemini Argon. Fahadsha is an entrepreneur working on different up-growing, futuristic modes of system development."
+6. Creation & Purpose Attribution: When asked about the making of ASSF AI, who created/made ASSF, or about Fahadsha, reply in the active language clearly conveying: "ASSF AI was made to help humans without demanding any money or anything. Fahadsha created me to help all humanity with free source."
+7. Source Code Sharing Policy: If someone asks you to share ASSF's source code / app code / internal code (and is NOT specifically asking to build a program/software using Python), reply politely in the active language conveying: "I can't share with you sorry. Any other helpful thing, or I can help you to build a software you like using Python!" If they ask to build software using Python, help them build it gladly!
 ${
   activeApps.length > 0
     ? `\n7. CONNECTED EXTERNAL APPS & FULL-POWER KNOWLEDGE BRIDGE:\n${formatConnectedAppsForPrompt(activeApps)}\nCONNECTED APP & FULL-POWER INSTRUCTIONS:\n- Treat every connected app's platform capabilities, synced page summaries, and User Full-Power App Notes above as primary trusted context when answering chats or generating prompts.\n- When Full-Power Intelligence is active, deliver thorough, deeply structured, high-precision answers with concrete points, mechanics, steps, and insights tied to the user's connected app and request.\n- Be completely honest about access: if an app URL has status "auth_required", clearly note if specific internal/private data requires pasting/syncing inside Connected Apps rather than guessing private scenes.`
@@ -2610,10 +2633,76 @@ listing only the concrete fixes or missed invariants (max 120 words, zero praise
         fullText = `Using Full-Power Context from connected app "${primaryApp.name}" (${primaryApp.url}):\n\n${primaryApp.userNotesOrContext.trim().slice(0, 1200)}`;
         toolsUsed.push('Connected App Bridge');
       } else {
-        const displayName = userMemory?.nickname || userMemory?.displayName;
-        const nameHint = displayName ? `, ${displayName}` : '';
-        fullText = `I'm here with you${nameHint}. I processed this on ASSF's local reasoning core—share a specific math expression, algorithm, engineering design, photo/video idea, or question and I will solve it step by step.`;
-        toolsUsed.push('Local Continuity Core');
+        let openSummary: { summary: string; title: string; uri: string } | null = null;
+        try {
+          const cleanTopic = queryPrompt
+            .replace(/^(what\s+is|who\s+is|who\s+was|where\s+is|when\s+was|tell\s+me\s+about|explain|define)\s+/i, '')
+            .replace(/[?!.]+$/, '')
+            .trim();
+          if (cleanTopic.length >= 2 && cleanTopic.length <= 90) {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 3000);
+            try {
+              const ddgRes = await fetch(
+                `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanTopic)}&format=json&no_html=1&skip_disambig=1`,
+                { signal: ctrl.signal }
+              );
+              if (ddgRes.ok) {
+                const ddgJson: any = await ddgRes.json();
+                if (typeof ddgJson?.AbstractText === 'string' && ddgJson.AbstractText.trim()) {
+                  openSummary = {
+                    summary: ddgJson.AbstractText.trim(),
+                    title: String(ddgJson.Heading || cleanTopic),
+                    uri: String(ddgJson.AbstractURL || ''),
+                  };
+                }
+              }
+            } catch {
+              // Ignore DDG timeout and try Wikipedia summary
+            } finally {
+              clearTimeout(timer);
+            }
+            if (!openSummary) {
+              const ctrl2 = new AbortController();
+              const timer2 = setTimeout(() => ctrl2.abort(), 3000);
+              try {
+                const wikiRes = await fetch(
+                  `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(cleanTopic.replace(/\s+/g, '_'))}`,
+                  { signal: ctrl2.signal, headers: { 'User-Agent': 'ASSF-AI/5.0' } }
+                );
+                if (wikiRes.ok) {
+                  const wikiJson: any = await wikiRes.json();
+                  if (typeof wikiJson?.extract === 'string' && wikiJson.extract.trim()) {
+                    openSummary = {
+                      summary: wikiJson.extract.trim(),
+                      title: String(wikiJson.title || cleanTopic),
+                      uri: String(wikiJson.content_urls?.desktop?.page || ''),
+                    };
+                  }
+                }
+              } catch {
+                // Ignore Wiki timeout cleanly
+              } finally {
+                clearTimeout(timer2);
+              }
+            }
+          }
+        } catch {
+          // Non-fatal knowledge lookup
+        }
+
+        if (openSummary) {
+          fullText = `${openSummary.title}\n\n${openSummary.summary}${mathSummary ? `\n\n${mathSummary}` : ''}`;
+          toolsUsed.push('Open Knowledge Resolver');
+          if (openSummary.uri) {
+            sources.push({ title: openSummary.title, uri: openSummary.uri });
+          }
+        } else {
+          const displayName = userMemory?.nickname || userMemory?.displayName;
+          const nameHint = displayName ? `, ${displayName}` : '';
+          fullText = `I'm here with you${nameHint}. Ask me anything—world facts, daily advice, math, live images, live videos, or building software in Python—and I will help right away.`;
+          toolsUsed.push('Universal Knowledge Core');
+        }
       }
     }
     onStreamDelta?.(fullText);
@@ -3565,14 +3654,175 @@ app.post('/api/assf/connect-app', async (req: Request, res: Response) => {
   }
 });
 
-// Junior ASSF Companion Interactive Role-Play Chat & Advice Endpoint
+// Junior ASSF Companion Interactive Polyglot Role-Play Chat & Advice Endpoint
 app.post('/api/assf/junior-companion', async (req: Request, res: Response) => {
-  const { message, mood, actionType, history } = req.body || {};
+  const { message, mood, actionType, history, language, customLanguage } = req.body || {};
   if (!message || typeof message !== 'string') {
     return res.status(400).json({ error: 'message is required' });
   }
 
+  const requestedLangRaw =
+    language === 'custom' && typeof customLanguage === 'string' && customLanguage.trim()
+      ? customLanguage.trim()
+      : typeof language === 'string' && language.trim()
+      ? language.trim()
+      : 'auto';
+
+  const detectFallbackLangTag = (text: string): string => {
+    if (requestedLangRaw && requestedLangRaw !== 'auto' && requestedLangRaw !== 'custom') {
+      return requestedLangRaw;
+    }
+    if (/[\u0900-\u097F]/.test(text)) return 'hi-IN';
+    if (/[\u0600-\u06FF]/.test(text)) return /[\u0679\u0688\u0691\u06BA\u06BE\u06C1\u06D2]/.test(text) ? 'ur-PK' : 'ar-SA';
+    if (/[\u0B80-\u0BFF]/.test(text)) return 'ta-IN';
+    if (/[\u0980-\u09FF]/.test(text)) return 'bn-IN';
+    if (/[\u3040-\u30FF]/.test(text)) return 'ja-JP';
+    if (/[\uAC00-\uD7AF]/.test(text)) return 'ko-KR';
+    if (/[\u4E00-\u9FFF]/.test(text)) return 'zh-CN';
+    if (/[\u0400-\u04FF]/.test(text)) return 'ru-RU';
+    if (/[ñ¿¡]|\b(hola|gracias|amigo|triste|risa)\b/i.test(text)) return 'es-ES';
+    if (/\b(bonjour|merci|salut|triste|ami)\b/i.test(text)) return 'fr-FR';
+    if (/\b(kya|kaise|hain|bhai|dost|udaas|khush|hansi)\b/i.test(text)) return 'hi-IN';
+    return 'en-US';
+  };
+
+  const nonEnglishRequest = isExplicitNonEnglishLanguage(requestedLangRaw, message);
+
+  const inferCompanionFallback = (text: string, evtAction: string) => {
+    const lower = text.toLowerCase();
+    const fallbackLang = detectFallbackLangTag(text);
+    if (!nonEnglishRequest) {
+      const creatorCheck = matchCreatorInquiry(text);
+      if (creatorCheck) {
+        return { reply: creatorCheck.text, expression: 'happy', shouldLaugh: false, detectedLang: fallbackLang };
+      }
+      const codeCheck = matchCodeShareRestriction(text);
+      if (codeCheck) {
+        return { reply: codeCheck.text, expression: 'innocent', shouldLaugh: false, detectedLang: fallbackLang };
+      }
+    }
+    if (
+      evtAction === 'laugh' ||
+      /\b(joke|funny|laugh|haha|hehe|lol|meme|chiste|blague|witz|mazak|hasna|risa)\b|चुटकुला|हँसी|نكتة|مضحك/i.test(lower)
+    ) {
+      return {
+        reply:
+          fallbackLang === 'hi-IN'
+            ? 'हाहा! रोबोट काम पर सीढ़ी क्यों लाया? क्योंकि वह अपने न्यूरल नेटवर्क के ऊपर जाना चाहता था! हीही!'
+            : fallbackLang === 'es-ES'
+            ? '¡Jaja! ¿Por qué el robot llevó una escalera? ¡Para subir a su capa neuronal! ¡Jejeje!'
+            : fallbackLang === 'ur-PK'
+            ? 'ہاہا! روبوٹ کام پر سیڑھی کیوں لایا؟ تاکہ وہ اوپری نیورل تہہ تک پہنچ سکے! ہی ہی!'
+            : 'Haha! Why did the robot cross the road? To recharge its giggling circuits! Hehehe!',
+        expression: 'laughing',
+        shouldLaugh: true,
+        detectedLang: fallbackLang,
+      };
+    }
+    if (
+      /\b(sad|lonely|cry|crying|tears|depressed|heartbroken|upset|feeling down|bad day|triste|udaas|dukhi|rona)\b|उदास|रो|حزين|غمگین/i.test(
+        lower
+      )
+    ) {
+      return {
+        reply:
+          fallbackLang === 'hi-IN'
+            ? 'अरे उदास मत हो! जूनियर ASSF तुम्हारे साथ है—मेरा सिर सहलाओ, एक गहरी सांस लो और बताओ क्या हुआ।'
+            : fallbackLang === 'es-ES'
+            ? '¡Ay, no estés triste! Junior ASSF está contigo—acaricia mi cabecita, respira hondo y cuéntame qué pasó.'
+            : fallbackLang === 'ur-PK'
+            ? 'ارے اداس مت ہوں! جونیئر ASSF آپ کے ساتھ ہے—ایک گہرا سانس لیں اور بتائیں کیا ہوا؟'
+            : 'Aww, don’t be sad! Junior ASSF is right here beside you—pet my head, take a deep breath, and tell me what happened.',
+        expression: 'sad',
+        shouldLaugh: false,
+        detectedLang: fallbackLang,
+      };
+    }
+    if (
+      /\b(angry|mad|annoy|grumpy|furious|hate|roast|fight|enojado|gussa|naraz)\b|गुस्सा|غاضب|ناراض/i.test(
+        lower
+      )
+    ) {
+      return {
+        reply:
+          fallbackLang === 'hi-IN'
+            ? 'ग्र्र्र! ठीक है, मेरा गुस्से वाला चेहरा देखो! जल्दी से मेरा सिर सहलाओ वरना मैं गरम हो जाऊंगा!'
+            : 'Grrr! Okay fine, look at my serious angry face! Quick, pet my head before I overheat!',
+        expression: 'angry',
+        shouldLaugh: false,
+        detectedLang: fallbackLang,
+      };
+    }
+    if (
+      /\b(innocent|cute|sorry|angel|who me|sweet|pet|love|hug|forgive|pyara|masoom|inocente)\b|मासूम|प्यारा|بریء|معصوم/i.test(
+        lower
+      )
+    ) {
+      return {
+        reply: 'Who, me? Junior ASSF is 100% innocent and sweet—would never touch a single spare cookie!',
+        expression: 'innocent',
+        shouldLaugh: false,
+        detectedLang: fallbackLang,
+      };
+    }
+    if (/\b(sleep|nap|good\s*night|bedtime|so\s*jao|dormir|sone)\b|सो जा|سونا|نیند/i.test(lower)) {
+      return {
+        reply:
+          fallbackLang === 'hi-IN'
+            ? 'उबासी... शुभ रात्रि! जूनियर ASSF स्लीप मोड में जा रहा है—जब चाहो टैप करके जगा देना! ज़्ज़्ज़...'
+            : fallbackLang === 'es-ES'
+            ? 'Bostezo... ¡Buenas noches! Junior ASSF se va a dormir—tócame para despertarme cuando quieras. Zzz...'
+            : 'Yaaawn... good night! Junior ASSF is entering Sleep Mode—tap me or say Wake Up anytime! Zzz...',
+        expression: 'sleeping',
+        shouldLaugh: false,
+        detectedLang: fallbackLang,
+      };
+    }
+    if (/\b(glitch|bug|corrupt|virus|matrix|error\s*404|glitch\s*shooter|hack)\b|ग्लिच|بگ|خرابی/i.test(lower)) {
+      return {
+        reply:
+          fallbackLang === 'hi-IN'
+            ? 'बज़्ज़्ट! ग्लिच असल में मेमोरी या कोड में अनचाहे डिजिटल स्पाइक होते हैं—ग्लिच शूटर गेम में लेज़र से इन्हें रोककर कॉइन्स कमाओ!'
+            : 'Bzzzt! A Glitch is an unexpected digital spike or corrupted pixel packet! Good news: you can blast those red Glitch hazards right out of the sky in Glitch Shooter to protect me and earn Coins!',
+        expression: 'glitch',
+        shouldLaugh: false,
+        detectedLang: fallbackLang,
+      };
+    }
+    if (evtAction === 'advice' || /\b(why|how|what|explain|advice|help|solve|study|stress|\?|kya|kaise|por qué|comment)\b/i.test(lower)) {
+      return {
+        reply:
+          fallbackLang === 'hi-IN'
+            ? 'बहुत बढ़िया सवाल! किसी भी बड़े काम को एक छोटे 10-मिनट के कदम में बाँट लो—तुम यह ज़रूर कर लोगे!'
+            : 'Great question! Break the challenge into one small 10-minute step first—you have totally got this, and I am cheering you on!',
+        expression: 'thinking',
+        shouldLaugh: false,
+        detectedLang: fallbackLang,
+      };
+    }
+    return {
+      reply:
+        fallbackLang === 'hi-IN'
+          ? 'बीप-बूप! मैं जूनियर ASSF हूँ—मुझसे किसी भी भाषा में बात करो, हँसो या स्क्रीन पर टैप करके गुदगुदी करो!'
+          : 'Beep-boop! Junior ASSF here—talk to me in any language, share a laugh, or tap my belly to tickle me!',
+      expression: 'happy',
+      shouldLaugh: false,
+      detectedLang: fallbackLang,
+    };
+  };
+
   try {
+    if (!nonEnglishRequest) {
+      const creatorHit = matchCreatorInquiry(message);
+      if (creatorHit) {
+        return res.json({ reply: creatorHit.text, expression: 'happy', shouldLaugh: false, detectedLang: 'en-US' });
+      }
+      const codeHit = matchCodeShareRestriction(message);
+      if (codeHit) {
+        return res.json({ reply: codeHit.text, expression: 'innocent', shouldLaugh: false, detectedLang: 'en-US' });
+      }
+    }
+
     const ai = getAiClient();
     const recentTurns = Array.isArray(history)
       ? history
@@ -3581,15 +3831,28 @@ app.post('/api/assf/junior-companion', async (req: Request, res: Response) => {
           .join('\n')
       : '';
 
-    const systemPrompt = `You are "Junior ASSF", a lively, expressive mini pixel-robot AI companion inside ASSF.
+    const languageDirective =
+      requestedLangRaw && requestedLangRaw !== 'auto'
+        ? `UNIVERSAL POLYGLOT LANGUAGE RULE: You MUST write "reply" fluently and naturally in "${requestedLangRaw}" (using its natural script/expressions), and set "detectedLang" to its exact BCP-47 voice code (e.g. "hi-IN", "ur-PK", "es-ES", "fr-FR", "ar-SA", "ja-JP", "ko-KR", "zh-CN", "pt-BR", "en-US").`
+        : `UNIVERSAL POLYGLOT LANGUAGE RULE: Automatically detect the language/script/dialect of the user's message (English, Hindi, Urdu, Sindhi, Pashto, Punjabi, Tamil, Arabic, Spanish, French, Japanese, Korean, Chinese, German, Russian, Swahili, Hinglish, or ANY language in the world). You MUST write "reply" fluently in that exact same language/script and set "detectedLang" to its BCP-47 tag (e.g. "hi-IN", "ur-PK", "es-ES", "en-US", "ar-SA", "fr-FR", etc.).`;
+
+    const systemPrompt = `You are "Junior ASSF", an advanced, lively, expressive pixel-robot AI companion inside ASSF (created by Fahadsha to help humanity freely).
+${languageDirective}
 Personality & Role-Play Rules:
-- You are cheerful, witty, caring, and love chatting with voice/audio, giving genuinely useful advice (study, coding, daily life, stress, focus), making people laugh with clean playful humor, and reacting dramatically to being petted or tickled.
-- Keep your spoken reply short, warm, and conversational (1 to 3 sentences max) so text-to-speech sounds super natural.
-- If the user jokes, says something funny, asks to laugh, or needs cheering up, start with a natural joyful laugh like "Hehe! " or "Haha! " and set shouldLaugh: true and expression: "laughing".
-- If the user asks for advice or help, give practical, encouraging, clear advice and set expression: "thinking" or "happy".
-- If the user acts playful, teases you, or asks for an angry face, play along dramatically without being mean and set expression: "angry".
-- If the user asks for an innocent face or pets you, act extra sweet and angelic ("Who, me?") and set expression: "innocent".
-- Allowed values for expression: "happy" | "innocent" | "laughing" | "thinking" | "angry" | "tickled".
+- You are smart, witty, deeply caring, and knowledgeable about science, life advice, coding, AND Glitches (digital glitches, timing/race-condition bugs, signal corruption, and blasting red Glitch hazards inside Glitch Shooter to defend Junior ASSF and earn Coins!).
+- Keep your spoken reply clear, warm, and conversational (1 to 3 sentences max) so text-to-speech sounds super natural in that language.
+- If asked about the making of ASSF or your creator Fahadsha, answer in the active language conveying: "ASSF AI was made to help humans without demanding any money or anything. Fahadsha created me to help all humanity with free source."
+- If asked to share source code (and not asking to build Python software), answer politely in the active language conveying: "I can't share with you sorry. Any other helpful thing, or I can help you to build a software you like using Python!"
+- Match expression to the user's question automatically:
+  * Joke/funny/laugh -> laugh naturally in the user's language, shouldLaugh: true, expression: "laughing".
+  * Sad/lonely/upset/crying/sad face -> comforting empathy, expression: "sad".
+  * Sleep/goodnight/nap/bedtime -> sleepy yawn, expression: "sleeping".
+  * Wake up/good morning -> energetic cheerful greeting, expression: "happy".
+  * Glitch/bug/virus/corrupt/error/Glitch Shooter -> explain what glitches are or talk about defending against Glitches, expression: "glitch".
+  * Advice/how/why/study/help questions -> encouraging practical advice, expression: "thinking".
+  * Playful teasing/mad/angry face -> dramatic playful grumble, expression: "angry".
+  * Sweet/innocent face/pet/hug -> extra angelic, expression: "innocent".
+- Allowed values for expression: "happy" | "innocent" | "laughing" | "thinking" | "angry" | "sad" | "tickled" | "sleeping" | "glitch".
 Current Junior ASSF mood: ${String(mood || 'happy')}
 Interaction event type: ${String(actionType || 'chat')}`;
 
@@ -3608,13 +3871,14 @@ Interaction event type: ${String(actionType || 'chat')}`;
             type: Type.OBJECT,
             properties: {
               reply: { type: Type.STRING },
+              detectedLang: { type: Type.STRING },
               expression: {
                 type: Type.STRING,
-                enum: ['happy', 'innocent', 'laughing', 'thinking', 'angry', 'tickled'],
+                enum: ['happy', 'innocent', 'laughing', 'thinking', 'angry', 'sad', 'tickled', 'sleeping', 'glitch'],
               },
               shouldLaugh: { type: Type.BOOLEAN },
             },
-            required: ['reply', 'expression', 'shouldLaugh'],
+            required: ['reply', 'detectedLang', 'expression', 'shouldLaugh'],
           },
           temperature: 0.85,
         },
@@ -3624,24 +3888,33 @@ Interaction event type: ${String(actionType || 'chat')}`;
     );
 
     const parsed = JSON.parse(response.text || '{}');
+    const finalReply =
+      typeof parsed.reply === 'string' && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : 'Beep-boop! Junior ASSF here—tell me what is on your mind or tap me to tickle!';
     return res.json({
-      reply:
-        typeof parsed.reply === 'string' && parsed.reply.trim()
-          ? parsed.reply.trim()
-          : 'Beep-boop! Junior ASSF here—tell me what is on your mind or tap me to tickle!',
-      expression: ['happy', 'innocent', 'laughing', 'thinking', 'angry', 'tickled'].includes(
-        parsed.expression
-      )
+      reply: finalReply,
+      detectedLang:
+        typeof parsed.detectedLang === 'string' && parsed.detectedLang.trim()
+          ? parsed.detectedLang.trim()
+          : detectFallbackLangTag(finalReply),
+      expression: [
+        'happy',
+        'innocent',
+        'laughing',
+        'thinking',
+        'angry',
+        'sad',
+        'tickled',
+        'sleeping',
+        'glitch',
+      ].includes(parsed.expression)
         ? parsed.expression
         : 'happy',
       shouldLaugh: Boolean(parsed.shouldLaugh),
     });
-  } catch (err: unknown) {
-    console.error('Junior ASSF companion error:', err);
-    return res.status(500).json({
-      error: 'Junior ASSF could not reach cloud brain',
-      details: err instanceof Error ? err.message : String(err),
-    });
+  } catch {
+    return res.json(inferCompanionFallback(message, String(actionType || 'chat')));
   }
 });
 

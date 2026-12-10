@@ -6,6 +6,7 @@ import {
 import type { AssfCheatCodeMode } from '../utils/cheatCodes';
 import {
   buildAccurateCompanionResponse,
+  matchCodeShareRestriction,
   matchCreatorInquiry,
   type UserProfileMemory,
 } from '../utils/userMemory';
@@ -119,6 +120,9 @@ export function tryInstantLocalFastPath(
   // 1. Creator & Creation fast-path (<1ms, handles "creater" typo & Fahadsha)
   const creatorHit = matchCreatorInquiry(clean);
   if (creatorHit) return creatorHit;
+
+  const codeGuardHit = matchCodeShareRestriction(clean);
+  if (codeGuardHit) return codeGuardHit;
 
   // 1b. "What do you know about me" / "Help to know me" instant memory response (<1ms)
   if (

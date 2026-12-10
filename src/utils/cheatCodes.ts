@@ -65,16 +65,18 @@ export interface ParsedCheatCodeResult {
   mode: AssfCheatCodeMode;
   cleanPrompt: string;
   explicitCommandFound: boolean;
+  startsWithSlashCheat: boolean;
   isSwitchOnly: boolean;
   isReset: boolean;
   matchedCommand?: string;
 }
 
 const CHEAT_TOKEN_REGEX = /(?:^|\s)(\/\s*(?:tech\s*1(?:\.0)?|act|hnpf|reset|normal|default))(?=$|\s|[:;,!?])/gi;
+const CUSTOM_SLASH_PREFIX_REGEX = /^(\/[a-z0-9._-]+)(?:\s+([\s\S]*))?$/i;
 
 /**
- * Parses `/act`, `/ act`, `/tech1.0`, `/ tech1.0`, `/hnpf`, `/ hnpf`, or `/reset`
- * anywhere in a prompt (prefix, suffix, or standalone) without breaking URLs or paths.
+ * Parses `/act`, `/ act`, `/tech1.0`, `/ tech1.0`, `/hnpf`, `/ hnpf`, `/reset`,
+ * OR any custom cheat code starting with `/` without breaking URLs or paths.
  */
 export function parseCheatCodeInput(
   rawInput: string,
@@ -86,6 +88,7 @@ export function parseCheatCodeInput(
       mode: activeFallbackMode,
       cleanPrompt: '',
       explicitCommandFound: false,
+      startsWithSlashCheat: false,
       isSwitchOnly: false,
       isReset: false,
     };
@@ -114,20 +117,36 @@ export function parseCheatCodeInput(
     }
   }
 
-  const stripped = input
+  let stripped = input
     .replace(CHEAT_TOKEN_REGEX, ' ')
     .replace(/^[\s:,-]+/, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
+  let customSlashDetected = false;
+  if (detectedMode === null && input.startsWith('/')) {
+    const customMatch = input.match(CUSTOM_SLASH_PREFIX_REGEX);
+    if (customMatch) {
+      customSlashDetected = true;
+      matchedCommand = customMatch[1];
+      const remainder = (customMatch[2] || '').trim();
+      stripped = remainder || `Execute cheat command "${customMatch[1]}" with maximum capability and exact details.`;
+    } else {
+      customSlashDetected = true;
+      matchedCommand = input.split(/\s+/)[0];
+    }
+  }
+
   const resolvedMode = detectedMode ?? activeFallbackMode;
-  const explicitCommandFound = detectedMode !== null;
-  const isSwitchOnly = explicitCommandFound && stripped.length === 0;
+  const explicitCommandFound = detectedMode !== null || customSlashDetected;
+  const startsWithSlashCheat = (input.startsWith('/') || explicitCommandFound) && !isReset;
+  const isSwitchOnly = detectedMode !== null && stripped.length === 0;
 
   return {
     mode: resolvedMode,
     cleanPrompt: stripped,
     explicitCommandFound,
+    startsWithSlashCheat,
     isSwitchOnly,
     isReset,
     matchedCommand,

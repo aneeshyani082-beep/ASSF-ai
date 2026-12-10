@@ -38,6 +38,12 @@ import {
   parseCheatCodeInput,
 } from '../utils/cheatCodes';
 import {
+  detectSpeechRecognitionLang,
+  looksNonEnglishInput,
+  speakMultilingualText,
+  stopMultilingualSpeech,
+} from '../utils/multilingualSpeech';
+import {
   buildUserProfileKnowledgeDelta,
   extractUserMemoryUpdates,
   type UserMood,
@@ -45,6 +51,9 @@ import {
 } from '../utils/userMemory';
 import {
   MAX_COIN_LIMIT,
+  ONLINE_CHAT_COIN_COST,
+  CHEAT_CODE_COIN_COST,
+  MAX_ONLINE_CHATS_LIMIT,
   buildEfficiencyPayloadFromGame,
   type BoosterId,
   type PillowfortGameState,
@@ -137,10 +146,12 @@ interface OfflineAiConsoleProps {
   gameState?: PillowfortGameState;
   onAwardSolveCoins?: (
     cheatMode: AssfCheatCodeMode,
-    usedPillowfort: boolean
+    usedPillowfort: boolean,
+    isSlashCommand?: boolean
   ) => { delta: number; totalCoins: number };
   onQuickBuyBooster?: (boosterId: BoosterId) => boolean;
   onOpenGameTab?: () => void;
+  onConnectOnline?: () => void;
 }
 
 type PromptCategory = 'all' | 'video' | 'lifestyle' | 'build' | 'tech' | 'btech' | 'vision' | 'python' | 'java' | 'cpp' | 'world' | 'silicon';
@@ -213,6 +224,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   onAwardSolveCoins,
   onQuickBuyBooster,
   onOpenGameTab,
+  onConnectOnline,
 }) => {
   const currentVersionRef = useRef(currentVersion);
   useEffect(() => {
@@ -304,9 +316,13 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   const [isEnhancingPrompt, setIsEnhancingPrompt] = useState(false);
   const [useFrontierSolver, setUseFrontierSolver] = useState(true);
   const [useLiveSearch, setUseLiveSearch] = useState(true);
-  const [reasoningDepth, setReasoningDepth] = useState<'fast' | 'balanced' | 'deep' | 'ultra'>('deep');
+  const [reasoningDepth, setReasoningDepth] = useState<'fast' | 'balanced' | 'deep' | 'ultra'>('fast');
   const [activeCheatCode, setActiveCheatCode] = useState<AssfCheatCodeMode>('default');
   const [flashSyncToast, setFlashSyncToast] = useState<string | null>(null);
+  const [chatGateAlert, setChatGateAlert] = useState<{
+    kind: 'offline' | 'limit' | 'coins';
+    message: string;
+  } | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<PromptCategory>('all');
 
   // Connected External Apps & Full-Power Bridge State
@@ -458,88 +474,52 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
       }
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+      try {
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
+      } catch {
+        // Ignore TTS cancel cleanup errors
       }
-      if (recognitionRef.current) {
-        recognitionRef.current.stop();
+      try {
+        if (recognitionRef.current) {
+          recognitionRef.current.stop();
+        }
+      } catch {
+        // Ignore speech recognition stop errors
       }
     };
   }, []);
 
-  // Text-To-Speech (Speech Synthesis) for Multilingual Audio Conversation
+  // Text-To-Speech (Speech Synthesis) for Multilingual Audio Conversation in Every Language
   const speakText = useCallback(
     (text: string, msgId?: string) => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-
-      window.speechSynthesis.cancel();
-
-      const cleanSpeech = text
-        .replace(/<<<ASSF_EDGE_DIFF>>>[\s\S]*?<<<END_ASSF_EDGE_DIFF>>>/g, '')
-        .replace(/```[\s\S]*?```/g, 'Code block ready on screen.')
-        .replace(/\[.*?\]/g, '')
-        .replace(/[#*_`]/g, '')
-        .trim();
-
-      if (!cleanSpeech) return;
-
-      const utterance = new SpeechSynthesisUtterance(cleanSpeech.slice(0, 850));
-      utterance.rate = activeMember.voiceRate || 1.05;
-      utterance.pitch = activeMember.voicePitch || 1.0;
-
-      const targetLang =
-        selectedLangCode !== 'auto' && selectedLangCode !== 'custom'
-          ? selectedLangCode
-          : /[\u0900-\u097F]/.test(cleanSpeech)
-          ? 'hi-IN'
-          : /[\u0B80-\u0BFF]/.test(cleanSpeech)
-          ? 'ta-IN'
-          : /[\u0C00-\u0C7F]/.test(cleanSpeech)
-          ? 'te-IN'
-          : /[\u0600-\u06FF]/.test(cleanSpeech)
-          ? 'ar-SA'
-          : /[\u3040-\u30FF]/.test(cleanSpeech)
-          ? 'ja-JP'
-          : /[\u4E00-\u9FFF]/.test(cleanSpeech)
-          ? 'zh-CN'
-          : 'en-US';
-
-      utterance.lang = targetLang;
-      const voices = window.speechSynthesis.getVoices();
-      const langPrefix = targetLang.split('-')[0];
-      const matchedVoice =
-        voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix.toLowerCase()));
-      if (matchedVoice) {
-        utterance.voice = matchedVoice;
-      }
-
-      utterance.onstart = () => {
-        setIsSpeaking(true);
-        if (msgId) setSpeakingMessageId(msgId);
-      };
-
-      utterance.onend = () => {
-        setIsSpeaking(false);
-        setSpeakingMessageId(null);
-      };
-
-      utterance.onerror = () => {
-        setIsSpeaking(false);
-        setSpeakingMessageId(null);
-      };
-
-      window.speechSynthesis.speak(utterance);
+      speakMultilingualText(text, {
+        selectedLangCode,
+        customLanguageInput,
+        pitch: activeMember.voicePitch || 1.0,
+        rate: activeMember.voiceRate || 1.04,
+        onStart: () => {
+          setIsSpeaking(true);
+          if (msgId) setSpeakingMessageId(msgId);
+        },
+        onEnd: () => {
+          setIsSpeaking(false);
+          setSpeakingMessageId(null);
+        },
+        onError: () => {
+          setIsSpeaking(false);
+          setSpeakingMessageId(null);
+        },
+      });
     },
-    [selectedLangCode, activeMember.voicePitch, activeMember.voiceRate]
+    [selectedLangCode, customLanguageInput, activeMember.voicePitch, activeMember.voiceRate]
   );
 
   const stopSpeaking = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      setIsSpeaking(false);
-      setSpeakingMessageId(null);
-    }
+    stopMultilingualSpeech();
+    setIsSpeaking(false);
+    setSpeakingMessageId(null);
   };
 
   // Web Speech API Multilingual Voice Recognition (Microphone Input)
@@ -553,8 +533,12 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     }
 
     if (isListening) {
-      if (recognitionRef.current) {
-        recognitionRef.current.stop();
+      try {
+        if (recognitionRef.current) {
+          recognitionRef.current.stop();
+        }
+      } catch {
+        // Ignore stop errors
       }
       setIsListening(false);
       return;
@@ -564,12 +548,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       const recognition = new SpeechRecognitionAPI();
       recognition.continuous = false;
       recognition.interimResults = true;
-      recognition.lang =
-        selectedLangCode !== 'auto' && selectedLangCode !== 'custom'
-          ? selectedLangCode
-          : typeof navigator !== 'undefined'
-          ? navigator.language || 'en-US'
-          : 'en-US';
+      recognition.lang = detectSpeechRecognitionLang(selectedLangCode, customLanguageInput);
 
       recognition.onstart = () => {
         setIsListening(true);
@@ -748,7 +727,12 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     const imageToSend = attachedImage;
     const docToSend = attachedFile;
 
-    if ((!query.trim() && !imageToSend && !docToSend) || isProcessing) return;
+    if (!query.trim() && !imageToSend && !docToSend) {
+      setFlashSyncToast('Type a question, pick a prompt, or attach a file/photo, then press Send.');
+      setTimeout(() => setFlashSyncToast(null), 2600);
+      return;
+    }
+    if (isProcessing) return;
 
     const reqStartMs = performance.now();
     sound.playFlashTick();
@@ -756,6 +740,76 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     const parsedCheat = parseCheatCodeInput(query.trim(), activeCheatCode);
     const resolvedCheatMode: AssfCheatCodeMode = parsedCheat.mode;
     const cleanPromptForQuery = parsedCheat.cleanPrompt;
+    const isSlashCheat = parsedCheat.startsWithSlashCheat || resolvedCheatMode !== 'default';
+    const requiredCoins = isSlashCheat ? CHEAT_CODE_COIN_COST : ONLINE_CHAT_COIN_COST;
+
+    // Handle standalone cheat-code switches (/act, /tech1.0, /hnpf, /reset) locally without deducting a chat turn
+    if (parsedCheat.isSwitchOnly && !imageToSend && !docToSend) {
+      setChatGateAlert(null);
+      setActiveCheatCode(resolvedCheatMode);
+      const profile = CHEAT_CODE_PROFILES[resolvedCheatMode];
+      const switchNotice =
+        resolvedCheatMode === 'default'
+          ? 'Cheat code cleared — Balanced ASSF mode active for subsequent messages.'
+          : `Cheat code ${profile.command} locked (${profile.shortBadge}).\n${profile.description}\nNext / cheat prompt will auto-deduct ${CHEAT_CODE_COIN_COST} Coins. Send /reset to return to standard -${ONLINE_CHAT_COIN_COST} Coins mode.`;
+      const userSwitchMsg: ChatMessage = {
+        id: `usr-${Date.now()}`,
+        sender: 'user',
+        text: query,
+        cheatCodeMode: resolvedCheatMode !== 'default' ? resolvedCheatMode : undefined,
+        timestamp: new Date().toLocaleTimeString(),
+      };
+      const switchMsg: ChatMessage = {
+        id: `chip-mode-${Date.now()}`,
+        sender: 'chip',
+        text: switchNotice,
+        cheatCodeMode: resolvedCheatMode !== 'default' ? resolvedCheatMode : undefined,
+        toolsUsed: [profile.shortBadge],
+        timestamp: new Date().toLocaleTimeString(),
+      };
+      setMessagesForActiveMember((prev) => [...prev, userSwitchMsg, switchMsg]);
+      setInput('');
+      sound.playOtaSuccess();
+      setUartLog((prev) => [
+        ...prev.slice(-15),
+        `[UART:115200] CHEAT_MODE_LOCKED: ${profile.shortBadge}`,
+      ]);
+      return;
+    }
+
+    // Online-only + 15-chat limit + 10/50 Coin economy gate (preserves draft text if blocked)
+    if (isAirGapped) {
+      sound.playAlarmTone();
+      setChatGateAlert({
+        kind: 'offline',
+        message: `AI Chat requires Online mode (-${ONLINE_CHAT_COIN_COST} Coins per chat, ${MAX_ONLINE_CHATS_LIMIT} chats max; / cheat codes -${CHEAT_CODE_COIN_COST} Coins). Switch to Online mode to chat.`,
+      });
+      return;
+    }
+
+    const usedOnlineChats = gameState?.onlineChatCount ?? 0;
+    if (usedOnlineChats >= MAX_ONLINE_CHATS_LIMIT) {
+      sound.playAlarmTone();
+      setChatGateAlert({
+        kind: 'limit',
+        message: `Online chat limit (${MAX_ONLINE_CHATS_LIMIT}/${MAX_ONLINE_CHATS_LIMIT}) reached! Play Glitch Shooter or Junior ASSF Game to earn Coins and renew 15 chats.`,
+      });
+      return;
+    }
+
+    const currentCoins = gameState?.coins ?? 0;
+    if (gameState && currentCoins < requiredCoins) {
+      sound.playAlarmTone();
+      setChatGateAlert({
+        kind: 'coins',
+        message: isSlashCheat
+          ? `Cheat codes starting with / require ${CHEAT_CODE_COIN_COST} Coins (you have ${currentCoins}). Play the game to earn more Coins!`
+          : `Online chat requires ${ONLINE_CHAT_COIN_COST} Coins (you have ${currentCoins}). Play the game to earn Coins & renew chats!`,
+      });
+      return;
+    }
+
+    setChatGateAlert(null);
 
     const userMsg: ChatMessage = {
       id: `usr-${Date.now()}`,
@@ -775,31 +829,6 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     setInput('');
     setAttachedImage(null);
     setAttachedFile(null);
-
-    // Handle standalone cheat-code switches (/act, /tech1.0, /hnpf, /reset) without network delay
-    if (parsedCheat.isSwitchOnly && !imageToSend && !docToSend) {
-      setActiveCheatCode(resolvedCheatMode);
-      const profile = CHEAT_CODE_PROFILES[resolvedCheatMode];
-      const switchNotice =
-        resolvedCheatMode === 'default'
-          ? 'Cheat code cleared — Balanced ASSF mode active for subsequent messages.'
-          : `Cheat code ${profile.command} locked (${profile.shortBadge}).\n${profile.description}\nSend any prompt now, or send /reset to return to Balanced mode.`;
-      const switchMsg: ChatMessage = {
-        id: `chip-mode-${Date.now()}`,
-        sender: 'chip',
-        text: switchNotice,
-        cheatCodeMode: resolvedCheatMode !== 'default' ? resolvedCheatMode : undefined,
-        toolsUsed: [profile.shortBadge],
-        timestamp: new Date().toLocaleTimeString(),
-      };
-      setMessagesForActiveMember((prev) => [...prev, switchMsg]);
-      sound.playOtaSuccess();
-      setUartLog((prev) => [
-        ...prev.slice(-15),
-        `[UART:115200] CHEAT_MODE_LOCKED: ${profile.shortBadge}`,
-      ]);
-      return;
-    }
 
     const activeCleanText = cleanPromptForQuery || query.trim();
 
@@ -826,8 +855,9 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       }
     }
 
-    // Ultra-fast client instant path (<2ms) for creator info & pure math when no files/images attached
-    if (!imageToSend && !docToSend && activeCleanText) {
+    // Ultra-fast client instant path (<2ms) only when English is active so other languages translate cleanly
+    const isNonEnglishActive = looksNonEnglishInput(activeCleanText, selectedLangCode);
+    if (!imageToSend && !docToSend && activeCleanText && !isNonEnglishActive) {
       const instantLocal = tryInstantLocalFastPath(activeCleanText, memoryForTurn, resolvedCheatMode);
       if (instantLocal) {
         const latencyMs = Number(Math.max(0.8, performance.now() - reqStartMs).toFixed(1));
@@ -849,20 +879,23 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
             cpuCyclesEst: Math.round(latencyMs * chip.clockMhz * 1000),
             powerConsumptionMw: chip.idlePowerMw,
             triggeredAction: 'INSTANT_FAST_PATH',
-            executionMode: '100% OFFLINE ON-CHIP',
+            executionMode: 'CACHED INT8 KERNEL',
           },
         };
         setMessagesForActiveMember((prev) => [...prev, chipMsg]);
         sound.playChipBuzzer(1820);
         onInferenceExecuted(latencyMs, 18.4, chip.idlePowerMw);
-        if (onAwardSolveCoins && resolvedCheatMode !== 'default') {
-          const usage = onAwardSolveCoins(resolvedCheatMode, Boolean(gameState?.pillowfortLinked));
-          if (usage.delta < 0) {
-            setFlashSyncToast(
-              `Used ${Math.abs(usage.delta)} Coins (${resolvedCheatMode} · ${usage.totalCoins}/${MAX_COIN_LIMIT} left)`
-            );
-            setTimeout(() => setFlashSyncToast(null), 2800);
-          }
+        if (onAwardSolveCoins) {
+          const usage = onAwardSolveCoins(
+            resolvedCheatMode,
+            Boolean(gameState?.pillowfortLinked),
+            parsedCheat.startsWithSlashCheat
+          );
+          const chatsLeft = Math.max(0, MAX_ONLINE_CHATS_LIMIT - (usedOnlineChats + 1));
+          setFlashSyncToast(
+            `${usage.delta} Coins (${usage.totalCoins}/${MAX_COIN_LIMIT} left · ${chatsLeft}/${MAX_ONLINE_CHATS_LIMIT} online chats left)`
+          );
+          setTimeout(() => setFlashSyncToast(null), 2800);
         }
         if (autoSpeakEnabled) speakText(instantLocal.text, chipMsg.id);
         return;
@@ -925,14 +958,17 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
         setIsProcessing(false);
         sound.playChipBuzzer(1820);
         onInferenceExecuted(latencyMs, 22.0, chip.idlePowerMw);
-        if (onAwardSolveCoins && resolvedCheatMode !== 'default') {
-          const usage = onAwardSolveCoins(resolvedCheatMode, Boolean(gameState?.pillowfortLinked || activeApps.length > 0));
-          if (usage.delta < 0) {
-            setFlashSyncToast(
-              `Used ${Math.abs(usage.delta)} Coins (${resolvedCheatMode} · ${usage.totalCoins}/${MAX_COIN_LIMIT} left)`
-            );
-            setTimeout(() => setFlashSyncToast(null), 2800);
-          }
+        if (onAwardSolveCoins) {
+          const usage = onAwardSolveCoins(
+            resolvedCheatMode,
+            Boolean(gameState?.pillowfortLinked || activeApps.length > 0),
+            parsedCheat.startsWithSlashCheat
+          );
+          const chatsLeft = Math.max(0, MAX_ONLINE_CHATS_LIMIT - (usedOnlineChats + 1));
+          setFlashSyncToast(
+            `${usage.delta} Coins (${usage.totalCoins}/${MAX_COIN_LIMIT} left · ${chatsLeft}/${MAX_ONLINE_CHATS_LIMIT} chats left)`
+          );
+          setTimeout(() => setFlashSyncToast(null), 2800);
         }
         if (autoSpeakEnabled) speakText(instantCachedMsg.text, instantCachedMsg.id);
         return;
@@ -1205,14 +1241,14 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
         if (onAwardSolveCoins) {
           const usage = onAwardSolveCoins(
             resolvedCheatMode,
-            Boolean(gameState?.pillowfortLinked || activeApps.length > 0)
+            Boolean(gameState?.pillowfortLinked || activeApps.length > 0),
+            parsedCheat.startsWithSlashCheat
           );
-          if (usage.delta < 0) {
-            setFlashSyncToast(
-              `Used ${Math.abs(usage.delta)} Coins (${resolvedCheatMode !== 'default' ? resolvedCheatMode : 'boost'} · ${usage.totalCoins}/${MAX_COIN_LIMIT} left)`
-            );
-            setTimeout(() => setFlashSyncToast(null), 2800);
-          }
+          const chatsLeft = Math.max(0, MAX_ONLINE_CHATS_LIMIT - (usedOnlineChats + 1));
+          setFlashSyncToast(
+            `${usage.delta} Coins (${usage.totalCoins}/${MAX_COIN_LIMIT} left · ${chatsLeft}/${MAX_ONLINE_CHATS_LIMIT} chats left)`
+          );
+          setTimeout(() => setFlashSyncToast(null), 2800);
         }
         onLogFamilyActivity(
           resolvedBuiltVideo
@@ -1347,14 +1383,14 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
     if (onAwardSolveCoins) {
       const usage = onAwardSolveCoins(
         resolvedCheatMode,
-        Boolean(gameState?.pillowfortLinked || activeApps.length > 0)
+        Boolean(gameState?.pillowfortLinked || activeApps.length > 0),
+        parsedCheat.startsWithSlashCheat
       );
-      if (usage.delta < 0) {
-        setFlashSyncToast(
-          `Used ${Math.abs(usage.delta)} Coins (${resolvedCheatMode !== 'default' ? resolvedCheatMode : 'boost'} · ${usage.totalCoins}/${MAX_COIN_LIMIT} left)`
-        );
-        setTimeout(() => setFlashSyncToast(null), 2800);
-      }
+      const chatsLeft = Math.max(0, MAX_ONLINE_CHATS_LIMIT - (usedOnlineChats + 1));
+      setFlashSyncToast(
+        `${usage.delta} Coins (${usage.totalCoins}/${MAX_COIN_LIMIT} left · ${chatsLeft}/${MAX_ONLINE_CHATS_LIMIT} chats left)`
+      );
+      setTimeout(() => setFlashSyncToast(null), 2800);
     }
     onLogFamilyActivity(
       appliedSummary.length > 0
@@ -2155,7 +2191,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                         <div className="p-2.5 rounded-lg bg-slate-900/60 border border-emerald-500/30 text-[11px] text-emerald-200/90 flex items-center gap-2 select-none">
                           <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                           <span>
-                            Pillowfort game protocol (448a6b14) is locked read-only so users cannot edit or override game rules during play.
+                            Arena game protocol is locked read-only during play.
                           </span>
                         </div>
                       ) : (
@@ -2207,7 +2243,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                   }
                   setIsAppsModalOpen(false);
                   handleSend(
-                    'Use full power information from my connected Google Labs Pillowfort app (448a6b14) and tell me how we can chat, prompt, and build with it right now.'
+                    'Use full power information from my connected apps and tell me how we can chat, prompt, and build right now.'
                   );
                 }}
                 className="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold flex items-center gap-1.5"
@@ -2556,8 +2592,8 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
         </div>
       )}
 
-      {/* Main Console Box — Full-Height Non-Clipping Workspace */}
-      <div className="bg-slate-900/60 border border-slate-800 rounded-xl flex flex-col min-h-[640px]">
+      {/* Main Console Box — Compact Viewport Height so Composer + Send Button Stay Visible */}
+      <div className="bg-slate-900/60 border border-slate-800 rounded-xl flex flex-col min-h-[360px]">
         {/* Terminal Header */}
         <div className="bg-slate-950 px-4 py-2.5 border-b border-slate-800 rounded-t-xl flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-slate-400">
           <div className="flex items-center gap-2">
@@ -2588,7 +2624,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
         {/* Messages Stream */}
         <div
           ref={messagesContainerRef}
-          className="flex-1 min-h-[340px] max-h-[60vh] overflow-y-auto p-4 space-y-4 font-mono text-xs"
+          className="flex-1 min-h-[190px] max-h-[36vh] overflow-y-auto p-4 space-y-4 font-mono text-xs"
         >
           {messages.map((msg, msgIdx) => (
             <div
@@ -2894,7 +2930,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
 
           {isProcessing && (
             <div className="flex items-center gap-2 text-cyan-400 font-mono text-xs">
-              <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping"></span>
+              <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
               <span>
                 {useFrontierSolver && !isAirGapped
                   ? 'ASSF Frontier Reasoning Core analyzing input & photos...'
@@ -2906,8 +2942,312 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           <div ref={messagesEndRef} />
         </div>
 
+        {/* Attached Photo or File Preview Ribbon */}
+        {(attachedImage || attachedFile) && (
+          <div className="px-3 py-2 bg-slate-900/90 border-t border-slate-800 flex items-center justify-between gap-3 text-xs font-mono">
+            <div className="flex items-center gap-2 min-w-0">
+              {attachedImage ? (
+                <>
+                  <img
+                    src={attachedImage}
+                    alt="Thumbnail"
+                    className="w-8 h-8 object-cover rounded border border-purple-500/50 shadow-sm shrink-0"
+                  />
+                  <span className="text-purple-300 font-semibold flex items-center gap-1 truncate">
+                    <Camera className="w-3.5 h-3.5 shrink-0" />
+                    Photo Attached (Ready to inspect &amp; solve)
+                  </span>
+                </>
+              ) : attachedFile ? (
+                <span className="text-cyan-300 font-semibold flex items-center gap-1.5 truncate">
+                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    File: {attachedFile.name} ({Math.max(1, Math.round(attachedFile.sizeBytes / 1024))} KB)
+                  </span>
+                </span>
+              ) : null}
+            </div>
+            <button
+              onClick={() => {
+                setAttachedImage(null);
+                setAttachedFile(null);
+              }}
+              className="p-1 text-slate-400 hover:text-rose-400 rounded transition-colors shrink-0"
+              title="Remove Attachment"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Inline Online / Limit / Coin Renewal Alert */}
+        {chatGateAlert && (
+          <div className="mx-3 mt-2.5 p-2.5 rounded-lg bg-amber-950/60 border border-amber-400/60 text-xs flex flex-wrap items-center justify-between gap-2 font-mono">
+            <div className="flex items-center gap-2 text-amber-200 min-w-0">
+              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{chatGateAlert.message}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {chatGateAlert.kind === 'offline' && onConnectOnline && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onConnectOnline();
+                    setChatGateAlert(null);
+                  }}
+                  className="px-3 py-1 rounded bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold text-[11px]"
+                >
+                  Turn Online Mode ON
+                </button>
+              )}
+              {(chatGateAlert.kind === 'limit' || chatGateAlert.kind === 'coins') && onOpenGameTab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenGameTab();
+                    setChatGateAlert(null);
+                  }}
+                  className="px-3 py-1 rounded bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px]"
+                >
+                  Play Game to Earn Coins &amp; Renew 15 Chats
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setChatGateAlert(null)}
+                className="p-1 text-slate-400 hover:text-white"
+                aria-label="Dismiss chat notice"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Sticky Always-Visible Sending Composer Immediately Under Messages */}
+        <div className="sticky bottom-1 z-30 p-3 bg-slate-950/95 backdrop-blur-md border-t border-cyan-500/40 space-y-2.5 shrink-0 shadow-2xl shadow-slate-950/90">
+          {/* Primary Prompt Input + Enhance & Send Actions */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSend();
+              }}
+              placeholder={
+                isListening
+                  ? 'Listening to your voice... Speak in any language...'
+                  : attachedImage
+                  ? 'Ask anything about this photo...'
+                  : attachedFile
+                  ? `Ask anything about "${attachedFile.name}"...`
+                  : activeCheatCode === 'act'
+                  ? '[/act] Accurate mode — enter any query for zero-emotion verified facts...'
+                  : activeCheatCode === 'tech1.0'
+                  ? '[/tech1.0] Coding mode — ask for production code, debugging, or architecture...'
+                  : activeCheatCode === 'hnpf'
+                  ? '[/hnpf] Honest Pro mode — ask for candid truth & professional advice...'
+                  : 'Ask anything in ANY language (or type /act, /tech1.0, /hnpf)...'
+              }
+              className={`flex-1 min-w-[180px] bg-slate-900 border rounded-lg px-3 py-2.5 text-xs font-mono text-white placeholder-slate-400 focus:outline-none transition-colors ${
+                isListening
+                  ? 'border-rose-500/60 ring-1 ring-rose-500/30'
+                  : attachedImage || attachedFile
+                  ? 'border-purple-500/60 ring-1 ring-purple-500/30'
+                  : 'border-cyan-500/60 focus:border-cyan-400'
+              }`}
+            />
+
+            <div className="flex items-center gap-2 shrink-0 ml-auto">
+              {/* 1-Click AI Prompt Enhancer */}
+              <button
+                type="button"
+                onClick={handleEnhancePrompt}
+                disabled={!input.trim() || isEnhancingPrompt || isProcessing}
+                className="px-3 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-violet-300 hover:text-violet-200 border border-violet-500/40 font-medium text-xs rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                title="Upgrade your prompt with ASSF v5.0 clarity before sending"
+              >
+                <Wand2 className={`w-3.5 h-3.5 shrink-0 ${isEnhancingPrompt ? 'animate-spin' : ''}`} />
+                <span>{isEnhancingPrompt ? 'Enhancing...' : 'Enhance'}</span>
+              </button>
+
+              {/* Prominent Always-Visible Send Button */}
+              <button
+                type="button"
+                onClick={() => handleSend()}
+                disabled={isProcessing}
+                className="px-5 py-2.5 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-60 text-slate-950 font-extrabold text-xs rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shadow-md shadow-cyan-500/20 cursor-pointer"
+                title="Send prompt to ASSF AI"
+              >
+                <Send className="w-3.5 h-3.5 shrink-0" />
+                <span>{isProcessing ? 'Sending...' : 'Send'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Multimodal Sending Tools & Full Context Row */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={openCamera}
+                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-purple-300 hover:text-purple-200 border border-purple-500/40 rounded-lg transition-colors flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap"
+                title="Open Camera Viewfinder to snap a photo"
+              >
+                <Camera className="w-3.5 h-3.5 shrink-0" />
+                <span>Camera Snap</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-cyan-300 border border-slate-700 rounded-lg transition-colors flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap"
+                title="Upload a photo or screenshot for AI analysis"
+              >
+                <ImageIcon className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
+                <span>Upload Photo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => docInputRef.current?.click()}
+                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-emerald-300 border border-slate-700 rounded-lg transition-colors flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap"
+                title="Attach PDF, CSV, Code (.py/.ts/.cpp), or Text document"
+              >
+                <Paperclip className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                <span>Attach File / PDF</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleSpeechRecognition}
+                className={`px-2.5 py-1.5 rounded-lg transition-colors border flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap ${
+                  isListening
+                    ? 'bg-rose-500/20 text-rose-300 border-rose-500 animate-pulse'
+                    : 'bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-emerald-300 border-slate-700'
+                }`}
+                title={isListening ? 'Listening to voice... Click to stop' : 'Speak your question in any language'}
+              >
+                <Mic className={`w-3.5 h-3.5 shrink-0 ${isListening ? 'text-rose-400 animate-bounce' : 'text-amber-400'}`} />
+                <span>{isListening ? 'Listening...' : 'Voice Speak'}</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">
+              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
+                Mode: {activeCheatCode === 'default' ? 'Universal' : activeCheatCode} · {reasoningDepth.toUpperCase()}
+              </span>
+              {useLiveSearch && !isAirGapped && (
+                <span className="px-2 py-0.5 rounded bg-emerald-950/50 border border-emerald-500/30 text-emerald-300">
+                  Web Search Ready
+                </span>
+              )}
+              {getActiveConnectedApps(connectedApps).length > 0 && (
+                <span className="px-2 py-0.5 rounded bg-amber-950/50 border border-amber-500/30 text-amber-200">
+                  {getActiveConnectedApps(connectedApps).length} Connected App{getActiveConnectedApps(connectedApps).length > 1 ? 's' : ''} Active
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Cheat Code Mode Bar (/act, /tech1.0, /hnpf) */}
+        <div className="px-3 py-1.5 bg-slate-900/75 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-slate-400 font-semibold flex items-center gap-1 mr-1">
+              <Terminal className="w-3 h-3 text-cyan-400" />
+              <span>Cheat Codes:</span>
+            </span>
+            {(['default', 'act', 'tech1.0', 'hnpf'] as AssfCheatCodeMode[]).map((modeKey) => {
+              const prof = CHEAT_CODE_PROFILES[modeKey];
+              const isSelected = activeCheatCode === modeKey;
+              const activeColors =
+                modeKey === 'act'
+                  ? 'bg-sky-500/20 text-sky-200 border-sky-400/60'
+                  : modeKey === 'tech1.0'
+                  ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/60'
+                  : modeKey === 'hnpf'
+                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/60'
+                  : 'bg-cyan-500/20 text-cyan-200 border-cyan-500/50';
+              return (
+                <button
+                  key={modeKey}
+                  type="button"
+                  onClick={() => {
+                    sound.playFlashTick();
+                    setActiveCheatCode(modeKey);
+                  }}
+                  title={prof.description}
+                  className={`px-2 py-0.5 rounded border transition-colors whitespace-nowrap font-medium ${
+                    isSelected
+                      ? activeColors
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                  }`}
+                >
+                  {prof.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            {gameState && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.playFlashTick();
+                    onOpenGameTab?.();
+                  }}
+                  className="px-2 py-0.5 rounded border border-amber-500/40 bg-slate-950 text-amber-300 hover:border-amber-400 font-semibold tabular-nums flex items-center gap-1 whitespace-nowrap"
+                  title="Open Glitch Shooter & Junior ASSF Coin Arena"
+                >
+                  <span>{gameState.coins} / {MAX_COIN_LIMIT} Coins</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-cyan-300">
+                    {Math.max(0, MAX_ONLINE_CHATS_LIMIT - (gameState.onlineChatCount || 0))}/{MAX_ONLINE_CHATS_LIMIT} Chats
+                  </span>
+                </button>
+                {onQuickBuyBooster && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if ((gameState.boosterCharges['cheat-efficiency'] || 0) > 0) {
+                        onOpenGameTab?.();
+                        return;
+                      }
+                      const ok = onQuickBuyBooster('cheat-efficiency');
+                      if (ok) {
+                        sound.playOtaSuccess();
+                        setFlashSyncToast('Cheat Code Efficiency Matrix armed (+5 boosted turns)');
+                        setTimeout(() => setFlashSyncToast(null), 2800);
+                      } else {
+                        onOpenGameTab?.();
+                      }
+                    }}
+                    className={`px-2 py-0.5 rounded border transition-colors whitespace-nowrap font-semibold ${
+                      gameState.boostersArmed && (gameState.boosterCharges['cheat-efficiency'] || 0) > 0
+                        ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                        : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-amber-400 hover:text-amber-300'
+                    }`}
+                    title="Use ASSF Coins to boost Cheat Code efficiency"
+                  >
+                    {gameState.boostersArmed && (gameState.boosterCharges['cheat-efficiency'] || 0) > 0
+                      ? `Boost x${gameState.boosterCharges['cheat-efficiency']}`
+                      : 'Boost (25 Coins)'}
+                  </button>
+                )}
+              </>
+            )}
+            <span className="text-[10px] text-slate-400 hidden md:inline">
+              Online: <span className="text-amber-300">-{ONLINE_CHAT_COIN_COST}</span> Coins ({MAX_ONLINE_CHATS_LIMIT} Limit) ·{' '}
+              <span className="text-cyan-300">/cheat</span>: <span className="text-amber-300">-{CHEAT_CODE_COIN_COST}</span> Coins
+            </span>
+          </div>
+        </div>
+
         {/* Category Tabs & Quick Sample Prompts Strip */}
-        <div className="bg-slate-950/95 border-t border-slate-800/80 text-xs font-mono">
+        <div className="bg-slate-950/95 border-t border-slate-800/80 rounded-b-xl text-xs font-mono">
           {/* Domain Filter Pills */}
           <div className="px-3 py-1.5 border-b border-slate-800/60 flex items-center gap-1.5 overflow-x-auto text-[11px]">
             <span className="text-slate-500 shrink-0 font-semibold text-[10px] uppercase tracking-wider mr-1">
@@ -2933,7 +3273,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
               }`}
             >
               <Film className="w-3 h-3 text-violet-400" />
-              <span>Video & Photo ({promptCatalog.filter((p) => p.category === 'video').length})</span>
+              <span>Video &amp; Photo ({promptCatalog.filter((p) => p.category === 'video').length})</span>
             </button>
             <button
               onClick={() => setSelectedCategory('lifestyle')}
@@ -2977,7 +3317,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
               }`}
             >
               <Camera className="w-3 h-3 text-purple-400" />
-              <span>📸 Photo & Vision ({promptCatalog.filter((p) => p.category === 'vision').length})</span>
+              <span>📸 Photo &amp; Vision ({promptCatalog.filter((p) => p.category === 'vision').length})</span>
             </button>
             <button
               onClick={() => setSelectedCategory('btech')}
@@ -3050,271 +3390,6 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                 <span>{s.label}</span>
               </button>
             ))}
-          </div>
-        </div>
-
-        {/* Attached Photo or File Preview Ribbon (above input) */}
-        {(attachedImage || attachedFile) && (
-          <div className="px-3 py-2 bg-slate-900/90 border-t border-slate-800 flex items-center justify-between gap-3 text-xs font-mono">
-            <div className="flex items-center gap-2 min-w-0">
-              {attachedImage ? (
-                <>
-                  <img
-                    src={attachedImage}
-                    alt="Thumbnail"
-                    className="w-8 h-8 object-cover rounded border border-purple-500/50 shadow-sm shrink-0"
-                  />
-                  <span className="text-purple-300 font-semibold flex items-center gap-1 truncate">
-                    <Camera className="w-3.5 h-3.5 shrink-0" />
-                    Photo Attached (Ready to inspect & solve)
-                  </span>
-                </>
-              ) : attachedFile ? (
-                <span className="text-cyan-300 font-semibold flex items-center gap-1.5 truncate">
-                  <FileText className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">
-                    File: {attachedFile.name} ({Math.max(1, Math.round(attachedFile.sizeBytes / 1024))} KB)
-                  </span>
-                </span>
-              ) : null}
-            </div>
-            <button
-              onClick={() => {
-                setAttachedImage(null);
-                setAttachedFile(null);
-              }}
-              className="p-1 text-slate-400 hover:text-rose-400 rounded transition-colors shrink-0"
-              title="Remove Attachment"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
-        {/* Cheat Code Mode Bar (/act, /tech1.0, /hnpf) */}
-        <div className="px-3 py-1.5 bg-slate-900/75 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-slate-400 font-semibold flex items-center gap-1 mr-1">
-              <Terminal className="w-3 h-3 text-cyan-400" />
-              <span>Cheat Codes:</span>
-            </span>
-            {(['default', 'act', 'tech1.0', 'hnpf'] as AssfCheatCodeMode[]).map((modeKey) => {
-              const prof = CHEAT_CODE_PROFILES[modeKey];
-              const isSelected = activeCheatCode === modeKey;
-              const activeColors =
-                modeKey === 'act'
-                  ? 'bg-sky-500/20 text-sky-200 border-sky-400/60'
-                  : modeKey === 'tech1.0'
-                  ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/60'
-                  : modeKey === 'hnpf'
-                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/60'
-                  : 'bg-cyan-500/20 text-cyan-200 border-cyan-500/50';
-              return (
-                <button
-                  key={modeKey}
-                  type="button"
-                  onClick={() => {
-                    sound.playFlashTick();
-                    setActiveCheatCode(modeKey);
-                  }}
-                  title={prof.description}
-                  className={`px-2 py-0.5 rounded border transition-colors whitespace-nowrap font-medium ${
-                    isSelected
-                      ? activeColors
-                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
-                  }`}
-                >
-                  {prof.label}
-                </button>
-              );
-            })}
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            {gameState && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    sound.playFlashTick();
-                    onOpenGameTab?.();
-                  }}
-                  className="px-2 py-0.5 rounded border border-amber-500/40 bg-slate-950 text-amber-300 hover:border-amber-400 font-semibold tabular-nums flex items-center gap-1 whitespace-nowrap"
-                  title="Open AI Dev Game & Pillowfort 448a6b14 Coin Arena"
-                >
-                  <span>{gameState.coins} / {MAX_COIN_LIMIT} Coins</span>
-                  <span aria-hidden="true">·</span>
-                  <span>Lv.{gameState.level}</span>
-                </button>
-                {onQuickBuyBooster && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if ((gameState.boosterCharges['cheat-efficiency'] || 0) > 0) {
-                        onOpenGameTab?.();
-                        return;
-                      }
-                      const ok = onQuickBuyBooster('cheat-efficiency');
-                      if (ok) {
-                        sound.playOtaSuccess();
-                        setFlashSyncToast('Cheat Code Efficiency Matrix armed (+5 boosted turns)');
-                        setTimeout(() => setFlashSyncToast(null), 2800);
-                      } else {
-                        onOpenGameTab?.();
-                      }
-                    }}
-                    className={`px-2 py-0.5 rounded border transition-colors whitespace-nowrap font-semibold ${
-                      gameState.boostersArmed && (gameState.boosterCharges['cheat-efficiency'] || 0) > 0
-                        ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
-                        : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-amber-400 hover:text-amber-300'
-                    }`}
-                    title="Use ASSF Coins to boost Cheat Code efficiency with Pillowfort link"
-                  >
-                    {gameState.boostersArmed && (gameState.boosterCharges['cheat-efficiency'] || 0) > 0
-                      ? `Boost x${gameState.boosterCharges['cheat-efficiency']}`
-                      : 'Boost (25 Coins)'}
-                  </button>
-                )}
-              </>
-            )}
-            <span className="text-[10px] text-slate-500 hidden md:inline">
-              Type <span className="text-sky-400">/act</span>,{' '}
-              <span className="text-emerald-400">/tech1.0</span>, or{' '}
-              <span className="text-amber-400">/hnpf</span>
-            </span>
-          </div>
-        </div>
-
-        {/* Input Bar with Camera, Photo Upload, Document/Code Upload, Mic, and Send */}
-        {/* Full-Context Sending Composer — All Icons & Context Visible Without Clipping */}
-        <div className="p-3 bg-slate-950 border-t border-slate-800 rounded-b-xl space-y-2.5 shrink-0">
-          {/* Primary Prompt Input + Enhance & Send Actions */}
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleSend();
-              }}
-              placeholder={
-                isListening
-                  ? 'Listening to your voice... Speak now...'
-                  : attachedImage
-                  ? 'Ask anything about this photo...'
-                  : attachedFile
-                  ? `Ask anything about "${attachedFile.name}"...`
-                  : activeCheatCode === 'act'
-                  ? '[/act] Accurate mode — enter any query for zero-emotion verified facts...'
-                  : activeCheatCode === 'tech1.0'
-                  ? '[/tech1.0] Coding mode — ask for production code, debugging, or architecture...'
-                  : activeCheatCode === 'hnpf'
-                  ? '[/hnpf] Honest Pro mode — ask for candid truth & professional advice...'
-                  : 'Ask anything or type /act, /tech1.0, /hnpf before your prompt...'
-              }
-              className={`flex-1 min-w-[200px] bg-slate-900 border rounded-lg px-3 py-2.5 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none transition-colors ${
-                isListening
-                  ? 'border-rose-500/60 ring-1 ring-rose-500/30'
-                  : attachedImage || attachedFile
-                  ? 'border-purple-500/60 ring-1 ring-purple-500/30'
-                  : 'border-slate-700/80 focus:border-cyan-500'
-              }`}
-            />
-
-            <div className="flex items-center gap-2 shrink-0 ml-auto">
-              {/* 1-Click AI Prompt Enhancer */}
-              <button
-                type="button"
-                onClick={handleEnhancePrompt}
-                disabled={!input.trim() || isEnhancingPrompt || isProcessing}
-                className="px-3 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-violet-300 hover:text-violet-200 border border-violet-500/40 font-medium text-xs rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
-                title="Upgrade your prompt with ASSF v5.0 Full-Power clarity before sending"
-              >
-                <Wand2 className={`w-3.5 h-3.5 shrink-0 ${isEnhancingPrompt ? 'animate-spin' : ''}`} />
-                <span>{isEnhancingPrompt ? 'Enhancing...' : 'Enhance'}</span>
-              </button>
-
-              {/* Send Button */}
-              <button
-                type="button"
-                onClick={() => handleSend()}
-                disabled={(!input.trim() && !attachedImage && !attachedFile) || isProcessing}
-                className="px-4 py-2.5 bg-cyan-400 hover:bg-cyan-300 disabled:opacity-40 text-slate-950 font-semibold text-xs rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap"
-                title="Send prompt to ASSF AI"
-              >
-                <Send className="w-3.5 h-3.5 shrink-0" />
-                <span>Send</span>
-              </button>
-            </div>
-          </div>
-
-          {/* All Multimodal Sending Tools & Full Context Row (Wrapped cleanly, zero horizontal clipping) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {/* Camera Access Option */}
-              <button
-                type="button"
-                onClick={openCamera}
-                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-purple-300 hover:text-purple-200 border border-purple-500/40 rounded-lg transition-colors flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap"
-                title="Open Camera Viewfinder to snap a photo"
-              >
-                <Camera className="w-3.5 h-3.5 shrink-0" />
-                <span>Camera Snap</span>
-              </button>
-
-              {/* Photo File Upload Option */}
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-cyan-300 border border-slate-700 rounded-lg transition-colors flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap"
-                title="Upload a photo or screenshot for AI analysis"
-              >
-                <ImageIcon className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
-                <span>Upload Photo</span>
-              </button>
-
-              {/* PDF / Code / CSV Document Upload Option */}
-              <button
-                type="button"
-                onClick={() => docInputRef.current?.click()}
-                className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-emerald-300 border border-slate-700 rounded-lg transition-colors flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap"
-                title="Attach PDF, CSV, Code (.py/.ts/.cpp), or Text document"
-              >
-                <Paperclip className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-                <span>Attach File / PDF</span>
-              </button>
-
-              {/* Speech-to-Text Microphone Option */}
-              <button
-                type="button"
-                onClick={toggleSpeechRecognition}
-                className={`px-2.5 py-1.5 rounded-lg transition-colors border flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap ${
-                  isListening
-                    ? 'bg-rose-500/20 text-rose-300 border-rose-500 animate-pulse'
-                    : 'bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-emerald-300 border-slate-700'
-                }`}
-                title={isListening ? 'Listening to voice... Click to stop' : 'Speak your question in any language'}
-              >
-                <Mic className={`w-3.5 h-3.5 shrink-0 ${isListening ? 'text-rose-400 animate-bounce' : 'text-amber-400'}`} />
-                <span>{isListening ? 'Listening...' : 'Voice Speak'}</span>
-              </button>
-            </div>
-
-            {/* Live Sending Context Summary */}
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">
-              <span className="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
-                Mode: {activeCheatCode === 'default' ? 'Universal' : activeCheatCode} · {reasoningDepth.toUpperCase()}
-              </span>
-              {useLiveSearch && !isAirGapped && (
-                <span className="px-2 py-0.5 rounded bg-emerald-950/50 border border-emerald-500/30 text-emerald-300">
-                  Web Search Ready
-                </span>
-              )}
-              {getActiveConnectedApps(connectedApps).length > 0 && (
-                <span className="px-2 py-0.5 rounded bg-amber-950/50 border border-amber-500/30 text-amber-200">
-                  {getActiveConnectedApps(connectedApps).length} Connected App{getActiveConnectedApps(connectedApps).length > 1 ? 's' : ''} Active
-                </span>
-              )}
-            </div>
           </div>
         </div>
       </div>

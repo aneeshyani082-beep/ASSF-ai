@@ -1,15 +1,19 @@
 import type { AssfCheatCodeMode } from './cheatCodes.ts';
 
-export const PILLOWFORT_GAME_URL =
-  'https://labs.google.com/pillowfort/title/448a6b14-b75d-4a8c-ba75-24b74ca5917a';
-
 export const MAX_COIN_LIMIT = 150;
 export const GAME_ENTRY_COIN_BONUS = 15;
-export const CHEAT_CODE_COIN_COST = 10;
+export const ONLINE_CHAT_COIN_COST = 10;
+export const CHEAT_CODE_COIN_COST = 50;
+export const MAX_ONLINE_CHATS_LIMIT = 15;
 
 export function clampCoins(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(MAX_COIN_LIMIT, Math.round(value)));
+}
+
+export function clampOnlineChatCount(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(MAX_ONLINE_CHATS_LIMIT, Math.round(value)));
 }
 
 export type BoosterId = 'cheat-efficiency' | 'pillowfort-combo' | 'ultra-overclock';
@@ -181,6 +185,7 @@ export interface CoinEvent {
 
 export interface PillowfortGameState {
   coins: number;
+  onlineChatCount: number;
   xp: number;
   level: number;
   streak: number;
@@ -196,7 +201,8 @@ export interface PillowfortGameState {
 const GAME_STORAGE_KEY = 'assf_pillowfort_game_v1';
 
 export const DEFAULT_PILLOWFORT_GAME_STATE: PillowfortGameState = {
-  coins: 100,
+  coins: 150,
+  onlineChatCount: 0,
   xp: 0,
   level: 1,
   streak: 0,
@@ -210,12 +216,12 @@ export const DEFAULT_PILLOWFORT_GAME_STATE: PillowfortGameState = {
   boostersArmed: true,
   pillowfortLinked: true,
   linkedStrategyNote:
-    'Play-only Neon AI Companion protocol locked & connected with ASSF Cheat Codes (/act, /tech1.0, /hnpf). Limit: 150 Coins.',
+    'Online Chat: -10 Coins (15 chats limit) · / Cheat Codes: -50 Coins · Play Junior ASSF or Arcade to earn Coins (150 max) & renew 15 chats.',
   history: [
     {
       id: 'init-starter',
       label: 'Starter AI Developer Grant',
-      delta: 100,
+      delta: 150,
       timestamp: 'Starter',
     },
   ],
@@ -255,6 +261,7 @@ export function loadPillowfortGameState(): PillowfortGameState {
       ...DEFAULT_PILLOWFORT_GAME_STATE,
       ...parsed,
       coins: clampCoins(typeof parsed.coins === 'number' ? parsed.coins : DEFAULT_PILLOWFORT_GAME_STATE.coins),
+      onlineChatCount: clampOnlineChatCount(typeof parsed.onlineChatCount === 'number' ? parsed.onlineChatCount : 0),
       pillowfortLinked: true,
       linkedStrategyNote: DEFAULT_PILLOWFORT_GAME_STATE.linkedStrategyNote,
       boosterCharges: {
@@ -275,6 +282,7 @@ export function savePillowfortGameState(state: PillowfortGameState): void {
     const lockedState: PillowfortGameState = {
       ...state,
       coins: clampCoins(state.coins),
+      onlineChatCount: clampOnlineChatCount(state.onlineChatCount),
       pillowfortLinked: true,
       linkedStrategyNote: DEFAULT_PILLOWFORT_GAME_STATE.linkedStrategyNote,
     };

@@ -20,6 +20,8 @@ import {
   GAME_BOOSTERS,
   MAX_COIN_LIMIT,
   CHEAT_CODE_COIN_COST,
+  ONLINE_CHAT_COIN_COST,
+  MAX_ONLINE_CHATS_LIMIT,
   computeDeveloperLevel,
   type AiDevQuest,
   type BoosterId,
@@ -28,6 +30,7 @@ import {
 import { CHEAT_CODE_PROFILES, type AssfCheatCodeMode } from '../utils/cheatCodes';
 import { sound } from '../services/soundEffects';
 import { NeonAiCompanionGame } from './NeonAiCompanionGame';
+import { GlitchShooterDefenseGame } from './GlitchShooterDefenseGame';
 import { JuniorAssfCompanion } from './JuniorAssfCompanion';
 
 interface PillowfortGameArenaProps {
@@ -47,7 +50,7 @@ interface PillowfortGameArenaProps {
   onOpenConnectedApps?: () => void;
 }
 
-type ArenaScreenState = 'COMPANION' | 'ARCADE' | 'HUB' | 'PLAYING_MODULE' | 'ROUND_SUMMARY';
+type ArenaScreenState = 'SHOOTER' | 'COMPANION' | 'ARCADE' | 'HUB' | 'PLAYING_MODULE' | 'ROUND_SUMMARY';
 
 export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
   gameState,
@@ -152,6 +155,13 @@ export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
           </div>
 
           <div
+            aria-label="Remaining online AI chats before playing a game to renew"
+            className="px-3.5 py-2 rounded-lg text-xs font-mono font-semibold border bg-cyan-950/60 border-cyan-500/50 text-cyan-200 whitespace-nowrap select-none"
+          >
+            {Math.max(0, MAX_ONLINE_CHATS_LIMIT - (gameState.onlineChatCount || 0))}/{MAX_ONLINE_CHATS_LIMIT} Online Chats (-{ONLINE_CHAT_COIN_COST})
+          </div>
+
+          <div
             aria-label="Play-only mode protocol locked"
             className="px-3.5 py-2 rounded-lg text-xs font-semibold border bg-emerald-950/60 border-emerald-500/50 text-emerald-300 flex items-center gap-1.5 whitespace-nowrap select-none"
           >
@@ -186,7 +196,7 @@ export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
               <button
                 type="button"
                 onClick={() => setScreenState('COMPANION')}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                   screenState === 'COMPANION'
                     ? 'bg-lime-400 text-slate-950'
                     : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -196,8 +206,19 @@ export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setScreenState('SHOOTER')}
+                className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  screenState === 'SHOOTER'
+                    ? 'bg-rose-400 text-slate-950'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                }`}
+              >
+                Glitch Shooter (Protect Junior)
+              </button>
+              <button
+                type="button"
                 onClick={() => setScreenState('ARCADE')}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                   screenState === 'ARCADE'
                     ? 'bg-indigo-400 text-slate-950'
                     : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -208,8 +229,8 @@ export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
               <button
                 type="button"
                 onClick={() => setScreenState('HUB')}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                  screenState !== 'ARCADE' && screenState !== 'COMPANION'
+                className={`px-3 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  screenState !== 'ARCADE' && screenState !== 'COMPANION' && screenState !== 'SHOOTER'
                     ? 'bg-cyan-400 text-slate-950'
                     : 'text-slate-300 hover:text-white hover:bg-slate-800'
                 }`}
@@ -226,6 +247,23 @@ export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
             <JuniorAssfCompanion
               currentCoins={gameState.coins}
               onEarnCompanionCoins={onEarnArcadeCoins}
+            />
+          )}
+
+          {screenState === 'SHOOTER' && (
+            <GlitchShooterDefenseGame
+              currentCoins={gameState.coins}
+              onRoundFinished={(coinsCollected, xpEarned, score) =>
+                onEarnArcadeCoins(
+                  coinsCollected,
+                  xpEarned,
+                  `Glitch Defender (Score ${score})`
+                )
+              }
+              onGoToAiConsole={() => {
+                if (onOpenAiConsole) onOpenAiConsole();
+                else handleLaunchCombinedChat();
+              }}
             />
           )}
 
@@ -246,7 +284,7 @@ export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
             />
           )}
 
-          {screenState !== 'ARCADE' && screenState !== 'COMPANION' && (
+          {screenState !== 'ARCADE' && screenState !== 'COMPANION' && screenState !== 'SHOOTER' && (
             <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 flex-1 flex flex-col justify-between space-y-5">
               {screenState === 'HUB' && (
                 <>
@@ -534,7 +572,7 @@ export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
               <div className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 text-xs text-slate-300 select-none space-y-1">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400">
                   <Lock className="w-3 h-3 shrink-0" />
-                  <span>Locked Game Protocol · Read-Only</span>
+                  <span>Arena Protocol · Read-Only</span>
                 </div>
                 <p className="text-slate-300 leading-relaxed">{gameState.linkedStrategyNote}</p>
               </div>
