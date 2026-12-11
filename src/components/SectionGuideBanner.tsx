@@ -41,6 +41,17 @@ const SECTION_GUIDE_COPY: Record<
       'Spend Coins on Cheat Code Boosters or /act /tech1.0 /hnpf in AI Console',
     ],
   },
+  knowledge: {
+    chapterId: 'console',
+    title: 'Deep Knowledge Vault & Neural Concept Atlas',
+    plainSummary:
+      'Explore 26 STEM & engineering pillars, browse formulas and code examples, visualize related concepts on the neural graph, test active-recall quizzes, and synthesize custom on-chip rules.',
+    quickSteps: [
+      'Filter domains or search semantic concepts and formulas',
+      'Click any node in the Neural Concept Graph to inspect & quiz',
+      'Synthesize new Knowledge Nodes straight into ASSF on-chip memory',
+    ],
+  },
   video: {
     chapterId: 'video',
     title: 'ASSF AI Video Studio & Editor',

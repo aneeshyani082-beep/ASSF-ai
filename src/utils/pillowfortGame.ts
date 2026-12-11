@@ -5,6 +5,10 @@ export const GAME_ENTRY_COIN_BONUS = 15;
 export const ONLINE_CHAT_COIN_COST = 10;
 export const CHEAT_CODE_COIN_COST = 50;
 export const MAX_ONLINE_CHATS_LIMIT = 15;
+export const MAX_EDIT_PASS_LIMIT = 20;
+export const STARTER_EDIT_PASSES = 10;
+export const JUNIOR_PASS_GRANT_AMOUNT = 5;
+export const COIN_PASS_RENEW_COST = 15;
 
 export function clampCoins(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -14,6 +18,11 @@ export function clampCoins(value: number): number {
 export function clampOnlineChatCount(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(MAX_ONLINE_CHATS_LIMIT, Math.round(value)));
+}
+
+export function clampEditPasses(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(MAX_EDIT_PASS_LIMIT, Math.round(value)));
 }
 
 export type BoosterId = 'cheat-efficiency' | 'pillowfort-combo' | 'ultra-overclock';
@@ -186,6 +195,8 @@ export interface CoinEvent {
 export interface PillowfortGameState {
   coins: number;
   onlineChatCount: number;
+  imageEditPasses: number;
+  videoEditPasses: number;
   xp: number;
   level: number;
   streak: number;
@@ -203,6 +214,8 @@ const GAME_STORAGE_KEY = 'assf_pillowfort_game_v1';
 export const DEFAULT_PILLOWFORT_GAME_STATE: PillowfortGameState = {
   coins: 150,
   onlineChatCount: 0,
+  imageEditPasses: STARTER_EDIT_PASSES,
+  videoEditPasses: STARTER_EDIT_PASSES,
   xp: 0,
   level: 1,
   streak: 0,
@@ -216,11 +229,11 @@ export const DEFAULT_PILLOWFORT_GAME_STATE: PillowfortGameState = {
   boostersArmed: true,
   pillowfortLinked: true,
   linkedStrategyNote:
-    'Online Chat: -10 Coins (15 chats limit) · / Cheat Codes: -50 Coins · Play Junior ASSF or Arcade to earn Coins (150 max) & renew 15 chats.',
+    'Online Chat: -10 Coins (15 chats limit) · Image/Video Edit Pass issued by Junior ASSF (20 max) · Play Junior ASSF or Arcade to earn Coins & Studio Passes.',
   history: [
     {
       id: 'init-starter',
-      label: 'Starter AI Developer Grant',
+      label: 'Starter AI Developer Grant (+10 Image & +10 Video Edit Passes)',
       delta: 150,
       timestamp: 'Starter',
     },
@@ -262,6 +275,12 @@ export function loadPillowfortGameState(): PillowfortGameState {
       ...parsed,
       coins: clampCoins(typeof parsed.coins === 'number' ? parsed.coins : DEFAULT_PILLOWFORT_GAME_STATE.coins),
       onlineChatCount: clampOnlineChatCount(typeof parsed.onlineChatCount === 'number' ? parsed.onlineChatCount : 0),
+      imageEditPasses: clampEditPasses(
+        typeof parsed.imageEditPasses === 'number' ? parsed.imageEditPasses : STARTER_EDIT_PASSES
+      ),
+      videoEditPasses: clampEditPasses(
+        typeof parsed.videoEditPasses === 'number' ? parsed.videoEditPasses : STARTER_EDIT_PASSES
+      ),
       pillowfortLinked: true,
       linkedStrategyNote: DEFAULT_PILLOWFORT_GAME_STATE.linkedStrategyNote,
       boosterCharges: {
@@ -283,6 +302,8 @@ export function savePillowfortGameState(state: PillowfortGameState): void {
       ...state,
       coins: clampCoins(state.coins),
       onlineChatCount: clampOnlineChatCount(state.onlineChatCount),
+      imageEditPasses: clampEditPasses(state.imageEditPasses),
+      videoEditPasses: clampEditPasses(state.videoEditPasses),
       pillowfortLinked: true,
       linkedStrategyNote: DEFAULT_PILLOWFORT_GAME_STATE.linkedStrategyNote,
     };

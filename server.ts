@@ -185,6 +185,10 @@ async function generateContentWithFailover(
 
 const VIDEO_RESPONSE_CACHE = new Map<string, any>();
 const PHOTO_RESPONSE_CACHE = new Map<string, any>();
+const PROMPT_ENHANCE_CACHE = new Map<string, any>();
+const VISION_SEARCH_CACHE = new Map<string, any>();
+const KNOWLEDGE_SYNTH_CACHE = new Map<string, any>();
+const JUNIOR_COMPANION_CACHE = new Map<string, any>();
 
 function setMediaCache(cache: Map<string, any>, key: string, value: any, maxEntries = 80) {
   if (cache.size >= maxEntries && !cache.has(key)) {
@@ -689,14 +693,42 @@ function buildTopicSceneSvg(topic: string, idx: number, accent = '#22d3ee'): str
   return composeVideoBackgroundSvg(topic, accent, idx + 1);
 }
 
-function buildServerFallbackVideoProject(prompt: string, sourceImage?: string, preferredMood?: string) {
+function detectServerArtStyle(prompt: string, preferredArtStyle?: string): string {
+  const valid = new Set([
+    'photoreal-cinema', 'cartoon-2d', 'anime-ghibli', 'cyberpunk-3d', 'pixar-3d',
+    'watercolor-ink', 'pixel-synth', 'noir-graphic', 'oil-impasto', 'hologram-hud',
+  ]);
+  if (preferredArtStyle && valid.has(preferredArtStyle)) return preferredArtStyle;
+  const lower = prompt.toLowerCase();
+  if (/\b(cartoon|cartoonic|cartoonish|vudeo|2d\s*cartoon|2d\s*toon|toon|cel[\s-]*shaded|comic\s*toon)\b/.test(lower)) return 'cartoon-2d';
+  if (/\b(anime|ghibli|manga)\b/.test(lower)) return 'anime-ghibli';
+  if (/\b(3d\s*cartoon|pixar|stylized\s*3d)\b/.test(lower)) return 'pixar-3d';
+  if (/\b(cyberpunk|neon\s*3d)\b/.test(lower)) return 'cyberpunk-3d';
+  if (/\b(watercolor|storybook|ink\s*wash)\b/.test(lower)) return 'watercolor-ink';
+  if (/\b(pixel|8-bit|retro\s*arcade)\b/.test(lower)) return 'pixel-synth';
+  if (/\b(noir|monochrome\s*comic)\b/.test(lower)) return 'noir-graphic';
+  return 'photoreal-cinema';
+}
+
+function buildServerFallbackVideoProject(
+  prompt: string,
+  sourceImage?: string,
+  preferredMood?: string,
+  preferredArtStyle?: string,
+  generationType?: string
+) {
   const analyzed = analyzeMediaPrompt(prompt);
+  const resolvedArtStyle = detectServerArtStyle(prompt, preferredArtStyle);
+  const isCartoon = resolvedArtStyle === 'cartoon-2d';
   const aspectRatio: '16:9' | '9:16' | '1:1' =
     analyzed.aspectRatio === '9:16' ? '9:16' : analyzed.aspectRatio === '1:1' ? '1:1' : '16:9';
   const mood: 'cinematic' | 'upbeat' | 'ambient' | 'cyber' | 'inspiring' =
-    (preferredMood as 'cinematic' | 'upbeat' | 'ambient' | 'cyber' | 'inspiring') || analyzed.mood;
+    (preferredMood as 'cinematic' | 'upbeat' | 'ambient' | 'cyber' | 'inspiring') ||
+    (isCartoon ? 'upbeat' : analyzed.mood);
   const colorGrade: 'natural' | 'kodak-film' | 'teal-orange' | 'noir-contrast' | 'warm-sunset' | 'cyber-neon' =
-    analyzed.lighting === 'neon-night'
+    isCartoon
+      ? 'natural'
+      : analyzed.lighting === 'neon-night'
       ? 'cyber-neon'
       : analyzed.lighting === 'golden-hour'
       ? 'warm-sunset'
@@ -704,31 +736,52 @@ function buildServerFallbackVideoProject(prompt: string, sourceImage?: string, p
       ? 'teal-orange'
       : 'kodak-film';
 
+  const baseScenes = buildStoryAccurateVideoScenes(analyzed.cleanPrompt, sourceImage).map((sc: any, idx: number) => ({
+    ...sc,
+    artStyle: resolvedArtStyle,
+    ...(sourceImage ? { mediaImage: sourceImage, animatedSubject: 'none' } : {}),
+    ...(isCartoon
+      ? {
+          videoFx: idx === 1 ? 'halftone-pop' : sc.videoFx || 'none',
+          textAnimation: 'pop-bounce',
+          fontStyle: 'impact-bold',
+          motionIntensity: 1.25,
+          transition: idx === 0 ? 'dissolve' : 'zoom-blur',
+        }
+      : {}),
+  }));
+
   return {
     title: analyzed.titleCase,
     aspectRatio,
     mood,
     colorGrade,
-    hudMode: 'cinema' as const,
+    hudMode: (isCartoon ? 'editorial' : 'cinema') as 'cinema' | 'editorial' | 'clean',
+    artStyle: resolvedArtStyle,
+    ...(generationType ? { generationType } : {}),
     fps: /\b(60\s*fps|race|racing|supercar|speed|drone|jet|fighter|rocket|motorcycle)\b/i.test(analyzed.cleanPrompt)
       ? 60
       : 30,
-    directorNotes: `${analyzed.subjectLabel} · ${analyzed.environmentLabel} (${analyzed.timeOfDay}, ${analyzed.weather}).`,
+    directorNotes: `${analyzed.subjectLabel} · ${resolvedArtStyle} · ${analyzed.environmentLabel}.`,
     ...(sourceImage ? { sourceImage } : {}),
-    scenes: buildStoryAccurateVideoScenes(analyzed.cleanPrompt, sourceImage),
+    scenes: baseScenes,
   };
 }
 
 async function generateVideoProject(
   prompt: string,
   sourceImage?: string,
-  preferredMood?: string
+  preferredMood?: string,
+  preferredArtStyle?: string,
+  generationType?: string
 ): Promise<{
   title: string;
   aspectRatio: '16:9' | '9:16' | '1:1';
   mood: 'cinematic' | 'upbeat' | 'ambient' | 'cyber' | 'inspiring';
   colorGrade?: 'natural' | 'kodak-film' | 'teal-orange' | 'noir-contrast' | 'warm-sunset' | 'cyber-neon';
   hudMode?: 'cinema' | 'editorial' | 'clean';
+  artStyle?: string;
+  generationType?: string;
   fps?: number;
   directorNotes?: string;
   sourceImage?: string;
@@ -745,6 +798,8 @@ async function generateVideoProject(
     cameraMotion: 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right' | 'ken-burns';
     animatedSubject?: string;
     actorSvg?: string;
+    artStyle?: string;
+    mediaImage?: string;
     weatherFx?: string;
     timeOfDay?: string;
     parallaxDepth?: number;
@@ -755,20 +810,21 @@ async function generateVideoProject(
   }>;
 }> {
   const todayStr = new Date().toISOString().split('T')[0];
+  const resolvedStyleHint = detectServerArtStyle(prompt, preferredArtStyle);
   const defaultAspect: '16:9' | '9:16' | '1:1' = /\b(9:16|vertical|reel|reels|short|shorts|tiktok|portrait)\b/i.test(prompt)
     ? '9:16'
     : /\b(1:1|square|instagram post|feed post)\b/i.test(prompt)
     ? '1:1'
     : '16:9';
-  const defaultMood: any = preferredMood || 'cinematic';
+  const defaultMood: any = preferredMood || (resolvedStyleHint === 'cartoon-2d' ? 'upbeat' : 'cinematic');
   const videoCacheKey = !sourceImage
-    ? `${prompt.toLowerCase().trim().replace(/\s+/g, ' ')}|${defaultAspect}|${defaultMood}`
+    ? `${prompt.toLowerCase().trim().replace(/\s+/g, ' ')}|${defaultAspect}|${defaultMood}|${resolvedStyleHint}|${generationType || ''}`
     : '';
   if (videoCacheKey && VIDEO_RESPONSE_CACHE.has(videoCacheKey)) {
     return VIDEO_RESPONSE_CACHE.get(videoCacheKey);
   }
   if (isQuotaCooldownActive()) {
-    const fb = buildServerFallbackVideoProject(prompt, sourceImage, preferredMood);
+    const fb = buildServerFallbackVideoProject(prompt, sourceImage, preferredMood, resolvedStyleHint, generationType);
     if (videoCacheKey) setMediaCache(VIDEO_RESPONSE_CACHE, videoCacheKey, fb);
     return fb;
   }
@@ -833,8 +889,8 @@ Return ONLY valid JSON:
     }
     parts.push({
       text: sourceImage
-        ? `Direct an Image-to-Video animated film starring this attached image for: "${prompt}". Set animatedSubject to "none" and omit sceneArtworkSvg when animating the photo directly.`
-        : `Direct an accurate, realistic multi-plane animated AI video tailored specifically to: "${prompt}"`,
+        ? `Direct an Image-to-Video animated film starring this attached image (${resolvedStyleHint}${generationType ? ` · ${generationType}` : ''}) for: "${prompt}". Set animatedSubject to "none" and omit sceneArtworkSvg when animating the photo directly.`
+        : `Direct an accurate, responsive multi-plane animated AI video (${resolvedStyleHint}) tailored specifically to: "${prompt}"`,
     });
 
     const response = await generateContentWithFailover(
@@ -847,7 +903,7 @@ Return ONLY valid JSON:
         },
       },
       ThinkingLevel.LOW,
-      10500,
+      6000,
       'Video generator timeout'
     );
 
@@ -926,11 +982,13 @@ Return ONLY valid JSON:
               ? sc.cameraMotion
               : (['zoom-in', 'pan-right', 'ken-burns', 'zoom-out', 'pan-left'][idx % 5] as any),
             animatedSubject: resolvedAnimatedSubject,
+            artStyle: resolvedStyleHint,
+            ...(sourceImage ? { mediaImage: sourceImage } : {}),
             ...(resolvedActorSvg ? { actorSvg: resolvedActorSvg } : {}),
             weatherFx: validWeather.has(sc.weatherFx) ? sc.weatherFx : fallbackWeather,
             timeOfDay: validTime.has(sc.timeOfDay) ? sc.timeOfDay : fallbackTime,
             parallaxDepth: Math.min(2.0, Math.max(0.4, Number(sc.parallaxDepth) || 1.2)),
-            motionIntensity: Math.min(2.0, Math.max(0.3, Number(sc.motionIntensity) || 1.1)),
+            motionIntensity: Math.min(2.0, Math.max(0.3, Number(sc.motionIntensity) || (resolvedStyleHint === 'cartoon-2d' ? 1.25 : 1.1))),
             transition: validTrans.has(sc.transition) ? sc.transition : (idx === 0 ? 'dissolve' : (['dissolve', 'slide-left', 'zoom-blur', 'fade-black'][idx % 4] as any)),
             transitionSec: Math.min(1.2, Math.max(0.2, Number(sc.transitionSec) || 0.55)),
             ...(rawSvg ? { sceneArtworkSvg: rawSvg } : {}),
@@ -939,7 +997,7 @@ Return ONLY valid JSON:
       : [];
 
     if (scenes.length === 0) {
-      return buildServerFallbackVideoProject(prompt, sourceImage, preferredMood);
+      return buildServerFallbackVideoProject(prompt, sourceImage, preferredMood, resolvedStyleHint, generationType);
     }
 
     const resolvedMood = preferredMood
@@ -954,12 +1012,16 @@ Return ONLY valid JSON:
       mood: resolvedMood,
       colorGrade: validGrades.has(parsed?.colorGrade)
         ? parsed.colorGrade
+        : resolvedStyleHint === 'cartoon-2d'
+        ? 'natural'
         : resolvedMood === 'cyber'
         ? 'teal-orange'
         : 'kodak-film',
-      hudMode: 'cinema' as const,
+      hudMode: (resolvedStyleHint === 'cartoon-2d' ? 'editorial' : 'cinema') as 'cinema' | 'editorial' | 'clean',
+      artStyle: resolvedStyleHint,
+      ...(generationType ? { generationType } : {}),
       fps: Number(parsed?.fps) === 60 ? 60 : /\b(60\s*fps|race|racing|supercar|speed|drone|jet|rocket)\b/i.test(prompt) ? 60 : 30,
-      directorNotes: String(parsed?.directorNotes || `Directed by ASSF AI Cinema (${todayStr})`),
+      directorNotes: String(parsed?.directorNotes || `Directed by ASSF AI Cinema (${resolvedStyleHint} · ${todayStr})`),
       ...(sourceImage ? { sourceImage } : {}),
       scenes,
     };
@@ -969,7 +1031,7 @@ Return ONLY valid JSON:
     if (!noteQuotaExhaustedError(err)) {
       console.info('[Video Director] Using local multi-plane fallback generator.');
     }
-    return buildServerFallbackVideoProject(prompt, sourceImage, preferredMood);
+    return buildServerFallbackVideoProject(prompt, sourceImage, preferredMood, resolvedStyleHint, generationType);
   }
 }
 
@@ -1629,6 +1691,12 @@ app.post('/api/assf/enhance-prompt', async (req: Request, res: Response) => {
   }
 
   const activeApps = getActiveConnectedApps(connectedApps);
+  const enhanceCacheKey = `${language}::${rawPrompt.toLowerCase()}::${activeApps.map((a) => a.id || a.name).join(',')}::${String(userMemory || '').slice(0, 80)}`;
+  const cachedEnhance = PROMPT_ENHANCE_CACHE.get(enhanceCacheKey);
+  if (cachedEnhance) {
+    return res.json({ ...cachedEnhance, cached: true });
+  }
+
   const deterministicEnhance = () => {
     const appNote =
       activeApps.length > 0
@@ -1650,7 +1718,9 @@ app.post('/api/assf/enhance-prompt', async (req: Request, res: Response) => {
         ? `Keep the enhanced prompt clear and natural for answering in ${language}.`
         : 'Keep the same language as the user draft.';
 
-    const enhancedTarget = resolveActiveModelAndThinking(ThinkingLevel.LOW);
+    const enhancedTarget = isLiteAvailable()
+      ? { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL }
+      : resolveActiveModelAndThinking(ThinkingLevel.LOW);
     const resp = await withTimeout(
       ai.models.generateContent({
         model: enhancedTarget.model,
@@ -1659,16 +1729,18 @@ app.post('/api/assf/enhance-prompt', async (req: Request, res: Response) => {
           thinkingConfig: { thinkingLevel: enhancedTarget.thinkingLevel },
         },
       }),
-      4500,
+      2600,
       'Prompt enhance timeout'
     );
 
     const enhanced = (resp.text || '').trim().replace(/^["']|["']$/g, '');
-    return res.json({
+    const payload = {
       status: 'success',
       enhancedPrompt: enhanced || deterministicEnhance(),
       mode: enhancedTarget.model,
-    });
+    };
+    setMediaCache(PROMPT_ENHANCE_CACHE, enhanceCacheKey, payload, 120);
+    return res.json(payload);
   } catch (err) {
     noteQuotaExhaustedError(err);
     return res.json({ status: 'success', enhancedPrompt: deterministicEnhance(), mode: 'fallback' });
@@ -2382,15 +2454,15 @@ At the very end of your final reply, append this strict JSON block (the app stri
     (preDetectedVideo || preDetectedApp || preDetectedPhoto || preDetectedReport || preDetectedPoster || preDetectedDiagram);
 
   let retryCount = 0;
-  const maxRetries = 3;
+  const maxRetries = 1;
   const streamTimeoutMs =
     effectiveReasoningDepth === 'fast'
-      ? 7000
+      ? 5500
       : effectiveReasoningDepth === 'balanced'
-      ? 13000
+      ? 9000
       : effectiveReasoningDepth === 'deep'
-      ? 24000
-      : 32000;
+      ? 15000
+      : 22000;
 
   const skipSolveGemini = isDirectArtifactFast || isQuotaCooldownActive();
   while (!skipSolveGemini && retryCount <= maxRetries) {
@@ -2495,7 +2567,7 @@ At the very end of your final reply, append this strict JSON block (the app stri
                 toolOut = builtApp ? { appTitle: builtApp.appTitle, summary: builtApp.summary } : { status: 'fallback_ready' };
               } else if (fc.name === 'create_motion_video') {
                 toolsUsed.push('Video Director');
-                builtVideo = await generateVideoProject(String(args.videoPrompt || queryPrompt));
+                builtVideo = await generateVideoProject(String(args.videoPrompt || queryPrompt), image || undefined);
                 toolOut = { title: builtVideo.title, scenesCount: builtVideo.scenes.length, aspectRatio: builtVideo.aspectRatio };
               } else if (fc.name === 'create_executive_report') {
                 toolsUsed.push('PDF Report Builder');
@@ -2557,7 +2629,7 @@ At the very end of your final reply, append this strict JSON block (the app stri
         }
         activeTools = activeTools.filter((t) => !t.googleSearch && !t.urlContext);
         if (retryCount <= maxRetries) {
-          await new Promise((r) => setTimeout(r, 120));
+          await new Promise((r) => setTimeout(r, 35));
           continue;
         }
       }
@@ -2565,22 +2637,21 @@ At the very end of your final reply, append this strict JSON block (the app stri
         retryCount++;
         activeSelection = { ...activeSelection, thinkingLevel: ThinkingLevel.HIGH };
         activeTools = [];
-        await new Promise((r) => setTimeout(r, 120));
+        await new Promise((r) => setTimeout(r, 35));
         continue;
       }
       retryCount++;
       if (retryCount === 1) {
-        activeSelection = { ...activeSelection, thinkingLevel: currentModel === 'gemini-3.5-flash-lite' ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW };
-        activeTools = [];
-      } else if (retryCount === 2 && isLiteAvailable()) {
-        activeSelection = { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL };
+        activeSelection = isLiteAvailable()
+          ? { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL }
+          : { ...activeSelection, thinkingLevel: ThinkingLevel.LOW };
         activeTools = [];
       }
       if (retryCount > maxRetries) {
         console.info('[ASSF Solve] Upstream busy/timeout; failing over to open-knowledge & edge engines.');
         break;
       }
-      await new Promise((r) => setTimeout(r, 140));
+      await new Promise((r) => setTimeout(r, 35));
     }
   }
 
@@ -2839,7 +2910,7 @@ listing only the concrete fixes or missed invariants (max 120 words, zero praise
 
   // Honor any AI-requested deliverables that weren't already pre-built in parallel
   if (!builtVideo && distilledDiff?.videoIntent?.shouldCreateVideo) {
-    builtVideo = await generateVideoProject(String(distilledDiff.videoIntent.videoPrompt || queryPrompt)).catch(() => undefined);
+    builtVideo = await generateVideoProject(String(distilledDiff.videoIntent.videoPrompt || queryPrompt), image || undefined).catch(() => undefined);
   }
   if (!builtApp && !builtVideo && distilledDiff?.buildIntent?.shouldBuild) {
     builtApp = await generateInteractiveWebApp(String(distilledDiff.buildIntent.appPrompt || queryPrompt)).catch(() => undefined);
@@ -3037,7 +3108,9 @@ Return ONLY valid JSON with exact keys:
     } else if (mode === 'video') {
       const srcImg = context && typeof context.sourceImage === 'string' ? context.sourceImage : undefined;
       const prefMood = context && typeof context.mood === 'string' ? context.mood : undefined;
-      const videoData = await generateVideoProject(prompt.trim(), srcImg, prefMood);
+      const prefArtStyle = context && typeof context.artStyle === 'string' ? context.artStyle : undefined;
+      const genType = context && typeof context.generationType === 'string' ? context.generationType : undefined;
+      const videoData = await generateVideoProject(prompt.trim(), srcImg, prefMood, prefArtStyle, genType);
       return res.json({
         status: 'success',
         mode,
@@ -3421,12 +3494,14 @@ Allowed aspectRatio: "16:9" | "9:16" | "1:1"
 Allowed mood: "cinematic" | "upbeat" | "ambient" | "cyber" | "inspiring"
 Allowed colorGrade: "natural" | "kodak-film" | "teal-orange" | "noir-contrast" | "warm-sunset" | "cyber-neon"
 Allowed hudMode: "cinema" | "editorial" | "clean"
-Allowed artStyle: "photoreal-cinema" | "anime-ghibli" | "cyberpunk-3d" | "pixar-3d" | "watercolor-ink" | "pixel-synth"
+Allowed artStyle: "photoreal-cinema" | "cartoon-2d" | "anime-ghibli" | "cyberpunk-3d" | "pixar-3d" | "watercolor-ink" | "pixel-synth" | "noir-graphic" | "oil-impasto" | "hologram-hud"
 Allowed palette: "cyan" | "emerald" | "amber" | "violet" | "rose" | "gold"
 Allowed visualStyle: "orbits" | "wave" | "bars" | "grid" | "particles" | "rocket" | "aurora" | "cosmos" | "cityscape" | "neural"
 Allowed cameraMotion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "ken-burns"
 Allowed transition: "dissolve" | "cut" | "fade-black" | "slide-left" | "zoom-blur"
-Allowed videoFx: "none" | "glitch-rgb" | "vhs-retro" | "flash-beat" | "light-leak" | "shake-impact" | "blur-glow"
+Allowed videoFx: "none" | "glitch-rgb" | "vhs-retro" | "flash-beat" | "light-leak" | "shake-impact" | "blur-glow" | "film-burn" | "kaleidoscope" | "halftone-pop" | "letterbox-pulse"
+Allowed sceneSfx: "none" | "whoosh" | "impact-boom" | "glitch-zap" | "cyber-riser" | "cinema-hit" | "sparkle-chime"
+Allowed fontStyle: "modern-sans" | "editorial-serif" | "cyber-mono" | "impact-bold"
 Allowed textAnimation: "fade-up" | "typewriter" | "pop-bounce" | "glitch-flicker" | "karaoke"
 Allowed captionPosition: "bottom" | "center" | "top-banner" | "neon-box"
 Allowed animatedSubject: "auto" | "car" | "rocket" | "astronaut" | "plane" | "drone" | "whale" | "runner" | "birds" | "robot" | "earth-orbit" | "product-hero" | "neural-core" | "waterfall" | "train" | "lion-cat" | "dragon" | "fireworks" | "volcano" | "dancer" | "custom-svg" | "none"
@@ -3475,7 +3550,7 @@ Return ONLY valid JSON matching:
         },
       },
       ThinkingLevel.LOW,
-      8500,
+      5500,
       'Video editor copilot timeout'
     );
 
@@ -3522,10 +3597,18 @@ Return ONLY valid JSON matching:
       : null;
 
     const incomingScenes = Array.isArray(parsed?.scenes) && parsed.scenes.length > 0 ? parsed.scenes : project.scenes;
-    const validFx = new Set(['none', 'glitch-rgb', 'vhs-retro', 'flash-beat', 'light-leak', 'shake-impact', 'blur-glow']);
+    const validFx = new Set([
+      'none', 'glitch-rgb', 'vhs-retro', 'flash-beat', 'light-leak',
+      'shake-impact', 'blur-glow', 'film-burn', 'kaleidoscope', 'halftone-pop', 'letterbox-pulse',
+    ]);
+    const validSfx = new Set(['none', 'whoosh', 'impact-boom', 'glitch-zap', 'cyber-riser', 'cinema-hit', 'sparkle-chime']);
+    const validFonts = new Set(['modern-sans', 'editorial-serif', 'cyber-mono', 'impact-bold']);
     const validTextAnim = new Set(['fade-up', 'typewriter', 'pop-bounce', 'glitch-flicker', 'karaoke']);
     const validCapPos = new Set(['bottom', 'center', 'top-banner', 'neon-box']);
-    const validArtStyles = new Set(['photoreal-cinema', 'anime-ghibli', 'cyberpunk-3d', 'pixar-3d', 'watercolor-ink', 'pixel-synth']);
+    const validArtStyles = new Set([
+      'photoreal-cinema', 'cartoon-2d', 'anime-ghibli', 'cyberpunk-3d', 'pixar-3d',
+      'watercolor-ink', 'pixel-synth', 'noir-graphic', 'oil-impasto', 'hologram-hud',
+    ]);
 
     const mergedScenes = incomingScenes.map((sc: any, i: number) => {
       const orig = project.scenes[i] || project.scenes[0] || {};
@@ -3573,10 +3656,13 @@ Return ONLY valid JSON matching:
         transition: validTrans.has(sc?.transition) ? sc.transition : orig.transition || 'dissolve',
         transitionSec: clamp(sc?.transitionSec, 0.2, 1.2, orig.transitionSec ?? 0.55),
         videoFx: validFx.has(sc?.videoFx) ? sc.videoFx : orig.videoFx || 'none',
+        sceneSfx: validSfx.has(sc?.sceneSfx) ? sc.sceneSfx : orig.sceneSfx || 'none',
+        fontStyle: validFonts.has(sc?.fontStyle) ? sc.fontStyle : orig.fontStyle || 'modern-sans',
         textAnimation: validTextAnim.has(sc?.textAnimation) ? sc.textAnimation : orig.textAnimation || 'fade-up',
         captionPosition: validCapPos.has(sc?.captionPosition) ? sc.captionPosition : orig.captionPosition || 'bottom',
         clipSpeed: clamp(sc?.clipSpeed, 0.5, 2.0, orig.clipSpeed ?? 1.0),
         motionIntensity: clamp(sc?.motionIntensity, 0.3, 2.0, orig.motionIntensity ?? 1.0),
+        ...(validArtStyles.has(parsed?.artStyle) ? { artStyle: parsed.artStyle } : {}),
         ...(sceneArtworkSvg ? { sceneArtworkSvg } : {}),
       };
     });
@@ -3602,6 +3688,12 @@ Return ONLY valid JSON matching:
         colorGrade: validGrades.has(parsed?.colorGrade) ? parsed.colorGrade : project.colorGrade || 'kodak-film',
         hudMode: validHuds.has(parsed?.hudMode) ? parsed.hudMode : project.hudMode || 'cinema',
         artStyle: validArtStyles.has(parsed?.artStyle) ? parsed.artStyle : project.artStyle || 'photoreal-cinema',
+        showAudioBars:
+          typeof parsed?.showAudioBars === 'boolean'
+            ? parsed.showAudioBars
+            : /\b(audio[\s-]*bars|visualizer|spectrum|waveform)\b/i.test(instruction)
+            ? !/\b(hide|disable|off|remove)\s+(?:audio[\s-]*bars|visualizer|spectrum|waveform)\b/i.test(instruction)
+            : Boolean(project.showAudioBars),
         fps: detectedFps,
         colorSettings: {
           brightness: clamp(cs.brightness, 70, 130, origCs.brightness ?? 100),
@@ -3650,29 +3742,45 @@ Return ONLY valid JSON matching:
       ? detectServerTimeOfDay(instruction)
       : undefined;
 
-    const nextFx = /\b(glitch\s*(?:fx|effect|rgb)|rgb\s*split)\b/.test(lower)
+    const nextFx = /\b(glitch[\s-]*(?:fx|effect|rgb)|rgb[\s-]*split)\b/.test(lower)
       ? 'glitch-rgb'
-      : /\b(vhs|90s\s*tape|camcorder)\b/.test(lower)
+      : /\b(vhs(?:[\s-]*retro)?|90s\s*tape|camcorder)\b/.test(lower)
       ? 'vhs-retro'
-      : /\b(light\s*leak|film\s*burn)\b/.test(lower)
+      : /\b(film[\s-]*burn)\b/.test(lower)
+      ? 'film-burn'
+      : /\b(light[\s-]*leak)\b/.test(lower)
       ? 'light-leak'
-      : /\b(strobe|beat\s*flash)\b/.test(lower)
+      : /\b(kaleidoscope|mirror)\b/.test(lower)
+      ? 'kaleidoscope'
+      : /\b(halftone(?:[\s-]*pop)?)\b/.test(lower)
+      ? 'halftone-pop'
+      : /\b(letterbox[\s-]*pulse)\b/.test(lower)
+      ? 'letterbox-pulse'
+      : /\b(strobe|beat[\s-]*flash|flash[\s-]*beat)\b/.test(lower)
       ? 'flash-beat'
-      : /\b(impact\s*shake|camera\s*shake)\b/.test(lower)
+      : /\b(impact[\s-]*shake|camera[\s-]*shake|shake[\s-]*impact)\b/.test(lower)
       ? 'shake-impact'
-      : /\b(bloom|dreamy)\b/.test(lower)
+      : /\b(bloom|dreamy|blur[\s-]*glow)\b/.test(lower)
       ? 'blur-glow'
       : undefined;
-    const nextArtStyle = /\b(anime|ghibli)\b/.test(lower)
+    const nextArtStyle = /\b(cartoon|cartoonic|cartoonish|2d\s*cartoon|2d\s*toon|toon|cel)\b/.test(lower)
+      ? 'cartoon-2d'
+      : /\b(anime|ghibli)\b/.test(lower)
       ? 'anime-ghibli'
       : /\b(cyberpunk|3d render|octane)\b/.test(lower)
       ? 'cyberpunk-3d'
-      : /\b(pixar|stylized 3d)\b/.test(lower)
+      : /\b(pixar|stylized 3d|3d cartoon)\b/.test(lower)
       ? 'pixar-3d'
-      : /\b(watercolor|ink)\b/.test(lower)
+      : /\b(watercolor(?:[\s-]*ink)?|ink wash)\b/.test(lower)
       ? 'watercolor-ink'
-      : /\b(pixel|arcade)\b/.test(lower)
+      : /\b(pixel(?:[\s-]*synth)?|arcade)\b/.test(lower)
       ? 'pixel-synth'
+      : /\b(noir[\s-]*graphic|noir comic|graphic ink)\b/.test(lower)
+      ? 'noir-graphic'
+      : /\b(oil(?:[\s-]*impasto)?|impasto|museum)\b/.test(lower)
+      ? 'oil-impasto'
+      : /\b(hologram(?:[\s-]*hud)?|hud|blueprint)\b/.test(lower)
+      ? 'hologram-hud'
       : undefined;
     const nextTextAnim = /\b(karaoke|word\s*highlight)\b/.test(lower)
       ? 'karaoke'
@@ -3693,6 +3801,7 @@ Return ONLY valid JSON matching:
         aspectRatio: nextAspect,
         colorGrade: nextGrade,
         ...(nextArtStyle ? { artStyle: nextArtStyle } : {}),
+        ...( /\b(audio\s*bars|visualizer|spectrum|waveform)\b/.test(lower) ? { showAudioBars: true } : {} ),
         fps: isBeatSync ? 60 : nextFps,
         scenes: project.scenes.map((sc: any, i: number) => ({
           ...sc,
@@ -3717,6 +3826,524 @@ Return ONLY valid JSON matching:
         })),
       },
     });
+  }
+});
+
+// 1-Click AI Clip Rewriter (punches up a single timeline clip headline, narration, subtitle, camera & FX)
+app.post('/api/assf/video/rewrite-clip', async (req: Request, res: Response) => {
+  const { projectTitle, scene, sceneIdx, artStyle } = req.body || {};
+  if (!scene || typeof scene !== 'object') {
+    res.status(400).json({ error: 'Missing clip object.' });
+    return;
+  }
+
+  const idx = Number.isFinite(Number(sceneIdx)) ? Number(sceneIdx) : 0;
+  const paletteAccents: Record<string, string> = {
+    cyan: '#22d3ee',
+    emerald: '#34d399',
+    amber: '#fbbf24',
+    violet: '#a78bfa',
+    rose: '#fb7185',
+    gold: '#facc15',
+  };
+  const pal = paletteAccents[String(scene.palette || 'cyan')] ? String(scene.palette) : 'cyan';
+
+  try {
+    const ai = getAiClient();
+
+    const response = await generateContentWithFailover(
+      ai,
+      {
+        contents: `Project: "${projectTitle || 'ASSF Film'}"\nScene #${idx + 1}:\nHeadline: ${scene.headline || ''}\nCaption: ${scene.caption || ''}\nVoiceover: ${scene.voiceover || ''}\nArt Style: ${artStyle || scene.artStyle || 'photoreal-cinema'}\n\nUpgrade this single clip to sound punchier, more visual, and high-retention for modern reels & studio edits.`,
+        config: {
+          systemInstruction: 'Return JSON only with upgraded headline (<=44 chars), caption (<=110 chars), voiceover (<=130 chars), subtitle (<=82 chars), metricBadge (<=16 chars), cameraMotion ("zoom-in"|"zoom-out"|"pan-left"|"pan-right"|"ken-burns"), videoFx ("none"|"glitch-rgb"|"light-leak"|"flash-beat"|"blur-glow"|"film-burn"), sceneSfx ("whoosh"|"impact-boom"|"glitch-zap"|"cyber-riser"|"cinema-hit"|"sparkle-chime").',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              headline: { type: Type.STRING },
+              caption: { type: Type.STRING },
+              voiceover: { type: Type.STRING },
+              subtitle: { type: Type.STRING },
+              metricBadge: { type: Type.STRING },
+              cameraMotion: { type: Type.STRING },
+              videoFx: { type: Type.STRING },
+              sceneSfx: { type: Type.STRING },
+            },
+            required: ['headline', 'caption', 'voiceover', 'subtitle', 'metricBadge'],
+          },
+        },
+      },
+      ThinkingLevel.LOW,
+      4500,
+      'Clip rewrite timeout'
+    );
+
+    const parsed = JSON.parse((response.text || '{}').trim());
+    const rewrittenTitle = String(parsed.headline || scene.headline || 'Refined Shot').slice(0, 52);
+    const rewrittenCap = String(parsed.caption || scene.caption || '').slice(0, 140);
+    res.json({
+      status: 'success',
+      clip: {
+        ...scene,
+        headline: rewrittenTitle,
+        caption: rewrittenCap,
+        voiceover: String(parsed.voiceover || rewrittenCap),
+        subtitle: String(parsed.subtitle || parsed.voiceover || rewrittenCap).slice(0, 96),
+        metricBadge: String(parsed.metricBadge || scene.metricBadge || `TAKE ${(scene.visualSeed || 1) + 1}`).toUpperCase().slice(0, 20),
+        cameraMotion: parsed.cameraMotion || scene.cameraMotion || 'zoom-in',
+        videoFx: parsed.videoFx || scene.videoFx || 'none',
+        sceneSfx: parsed.sceneSfx || scene.sceneSfx || 'whoosh',
+        visualSeed: (scene.visualSeed || 1) + 1,
+        sceneArtworkSvg: scene.mediaImage
+          ? scene.sceneArtworkSvg
+          : buildTopicSceneSvg(`${projectTitle || ''} ${rewrittenTitle} ${rewrittenCap}`, idx + 2, paletteAccents[pal]),
+      },
+    });
+  } catch {
+    const seed = (scene.visualSeed || 1) + 1;
+    const upgradedHeadline = `${String(scene.headline || 'Shot').split('·')[0].trim()} · Director Cut`.slice(0, 52);
+    const upgradedCaption = `${String(scene.caption || projectTitle || 'Precision shot').trim()} — crisp dynamic framing & contrast.`.slice(0, 140);
+    res.json({
+      status: 'success',
+      clip: {
+        ...scene,
+        headline: upgradedHeadline,
+        caption: upgradedCaption,
+        voiceover: scene.voiceover || upgradedCaption,
+        subtitle: (scene.subtitle || scene.voiceover || upgradedCaption).slice(0, 96),
+        metricBadge: `TAKE ${seed}`,
+        cameraMotion: scene.cameraMotion === 'zoom-in' ? 'ken-burns' : 'zoom-in',
+        sceneSfx: scene.sceneSfx && scene.sceneSfx !== 'none' ? scene.sceneSfx : 'whoosh',
+        visualSeed: seed,
+        sceneArtworkSvg: scene.mediaImage
+          ? scene.sceneArtworkSvg
+          : buildTopicSceneSvg(`${projectTitle || ''} ${upgradedHeadline} ${upgradedCaption}`, idx + seed, paletteAccents[pal]),
+      },
+    });
+  }
+});
+
+// Grounded AI Vision-to-Real Search Studio (searches real-world visuals & directs realistic multi-scene shots)
+app.post('/api/assf/video/vision-search', async (req: Request, res: Response) => {
+  const { query, lens = 'imax-65mm', aspectRatio = '16:9', sourceImage, artStyle: requestedArtStyle } = req.body || {};
+  const cleanQuery = typeof query === 'string' ? query.trim() : '';
+  if (!cleanQuery) {
+    return res.status(400).json({ error: 'Search query is required.' });
+  }
+
+  const lensSpecs: Record<string, { label: string; optics: string; grade: 'kodak-film' | 'teal-orange' | 'natural' | 'warm-sunset' | 'cyber-neon'; fps: 30 | 60 }> = {
+    'imax-65mm': { label: 'IMAX 65mm Photoreal', optics: 'Anamorphic 50mm f/1.4 · Kodak 35mm', grade: 'kodak-film', fps: 30 },
+    'drone-4k': { label: '4K Aerial Drone', optics: '24mm Wide Gimbal · Smooth Horizon', grade: 'teal-orange', fps: 60 },
+    'macro-product': { label: 'Studio Macro Commercial', optics: '100mm Macro f/2.8 · Key Rim Light', grade: 'natural', fps: 60 },
+    'wildlife-tele': { label: 'National Geo Wildlife', optics: '400mm Telephoto · Natural Mist', grade: 'warm-sunset', fps: 30 },
+    'scifi-unreal': { label: 'Unreal Sci-Fi Cinema', optics: '35mm Raytraced Volumetric Bloom', grade: 'cyber-neon', fps: 60 },
+  };
+  const activeLens = lensSpecs[String(lens)] ? String(lens) : 'imax-65mm';
+  const lensMeta = lensSpecs[activeLens];
+  const resolvedVisionStyle =
+    typeof requestedArtStyle === 'string' && requestedArtStyle.trim()
+      ? detectServerArtStyle(cleanQuery, requestedArtStyle)
+      : detectServerArtStyle(cleanQuery, activeLens === 'scifi-unreal' ? 'cyberpunk-3d' : undefined);
+  const visionSceneArtStyle =
+    resolvedVisionStyle !== 'photoreal-cinema'
+      ? resolvedVisionStyle
+      : activeLens === 'scifi-unreal'
+      ? 'cyberpunk-3d'
+      : 'photoreal-cinema';
+  const validPalettes = new Set(['cyan', 'emerald', 'amber', 'violet', 'rose', 'gold']);
+  const validStyles = new Set(['orbits', 'wave', 'bars', 'grid', 'particles', 'rocket', 'aurora', 'cosmos', 'cityscape', 'neural']);
+  const validCams = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'ken-burns']);
+  const validActors = new Set([
+    'car', 'rocket', 'astronaut', 'plane', 'drone', 'whale', 'runner', 'birds', 'robot',
+    'earth-orbit', 'product-hero', 'neural-core', 'waterfall', 'train', 'lion-cat',
+    'dragon', 'fireworks', 'volcano', 'dancer', 'custom-svg', 'none', 'auto',
+  ]);
+  const validWeather = new Set(['none', 'rain', 'snow', 'embers', 'stars', 'pollen', 'speedlines']);
+  const validTime = new Set(['auto', 'sunrise', 'day', 'golden-hour', 'sunset', 'night']);
+  const validFx = new Set([
+    'none', 'glitch-rgb', 'vhs-retro', 'flash-beat', 'light-leak',
+    'shake-impact', 'blur-glow', 'film-burn', 'kaleidoscope', 'halftone-pop', 'letterbox-pulse',
+  ]);
+  const validSfx = new Set(['none', 'whoosh', 'impact-boom', 'glitch-zap', 'cyber-riser', 'cinema-hit', 'sparkle-chime']);
+  const paletteAccents: Record<string, string> = {
+    cyan: '#22d3ee',
+    emerald: '#34d399',
+    amber: '#fbbf24',
+    violet: '#a78bfa',
+    rose: '#fb7185',
+    gold: '#facc15',
+  };
+
+  const buildOfflineVision = () => {
+    const base = buildServerFallbackVideoProject(cleanQuery, sourceImage, undefined, visionSceneArtStyle);
+    const upgradedScenes = base.scenes.map((sc: any, idx: number) => ({
+      ...sc,
+      artStyle: visionSceneArtStyle,
+      ...(sourceImage ? { mediaImage: sourceImage } : {}),
+      videoFx: visionSceneArtStyle === 'cartoon-2d' && idx === 1 ? 'halftone-pop' : idx === 1 ? 'light-leak' : idx === 2 ? 'film-burn' : 'none',
+      sceneSfx: (['whoosh', 'impact-boom', 'cinema-hit', 'sparkle-chime'] as const)[idx % 4],
+      parallaxDepth: activeLens === 'drone-4k' ? 1.45 : 1.25,
+      motionIntensity: lensMeta.fps === 60 ? 1.2 : 1.0,
+    }));
+    const shots = upgradedScenes.map((sc: any, idx: number) => ({
+      id: `vshot-${idx + 1}`,
+      title: sc.headline || `Shot 0${idx + 1}`,
+      lensLabel: `${lensMeta.label} · ${String(sc.cameraMotion || 'ken-burns').toUpperCase()}`,
+      tags: [sc.timeOfDay || 'golden-hour', sc.weatherFx && sc.weatherFx !== 'none' ? sc.weatherFx : 'clear optics', sc.palette],
+      scene: sc,
+    }));
+    return {
+      status: 'success',
+      mode: 'offline-blueprint',
+      groundingSummary: `Synthesized ${lensMeta.label} (${visionSceneArtStyle}) vision sequence for "${base.title}" with grounded lighting, depth parallax, and multi-plane motion.`,
+      realismSpec: lensMeta.optics,
+      sources: [] as Array<{ title: string; uri: string }>,
+      shots,
+      fullProject: {
+        ...base,
+        aspectRatio: aspectRatio === '9:16' || aspectRatio === '1:1' ? aspectRatio : base.aspectRatio,
+        colorGrade: lensMeta.grade,
+        artStyle: visionSceneArtStyle,
+        realismBoost: true,
+        realismLens: activeLens,
+        fps: lensMeta.fps,
+        scenes: upgradedScenes,
+      },
+    };
+  };
+
+  const visionCacheKey = !sourceImage ? `${activeLens}::${aspectRatio}::${visionSceneArtStyle}::${cleanQuery.toLowerCase()}` : '';
+  if (visionCacheKey) {
+    const cachedVision = VISION_SEARCH_CACHE.get(visionCacheKey);
+    if (cachedVision) {
+      return res.json({ ...cachedVision, cached: true });
+    }
+  }
+
+  if (isQuotaCooldownActive()) {
+    return res.json(buildOfflineVision());
+  }
+
+  try {
+    const ai = getAiClient();
+    const useSearch = !isSearchQuotaCooldownActive();
+    const systemPrompt = `You are ASSF Vision-to-Real Director & Grounded Cinematographer.
+Research the user's video search query using real-world visual references and convert their vision into 4 hyper-realistic cinematic film shots.
+Optics preset: ${lensMeta.label} (${lensMeta.optics}).
+Allowed palette: "cyan"|"emerald"|"amber"|"violet"|"rose"|"gold"
+Allowed visualStyle: "orbits"|"wave"|"bars"|"grid"|"particles"|"rocket"|"aurora"|"cosmos"|"cityscape"|"neural"
+Allowed cameraMotion: "zoom-in"|"zoom-out"|"pan-left"|"pan-right"|"ken-burns"
+Allowed animatedSubject: "car"|"rocket"|"astronaut"|"plane"|"drone"|"whale"|"runner"|"birds"|"robot"|"earth-orbit"|"product-hero"|"neural-core"|"waterfall"|"train"|"lion-cat"|"dragon"|"fireworks"|"volcano"|"dancer"|"custom-svg"|"none"
+Allowed weatherFx: "none"|"rain"|"snow"|"embers"|"stars"|"pollen"|"speedlines"
+Allowed timeOfDay: "sunrise"|"day"|"golden-hour"|"sunset"|"night"
+Allowed videoFx: "none"|"glitch-rgb"|"light-leak"|"blur-glow"|"film-burn"
+Allowed sceneSfx: "none"|"whoosh"|"impact-boom"|"glitch-zap"|"cyber-riser"|"cinema-hit"|"sparkle-chime"
+
+Output ONLY valid JSON (no markdown commentary outside JSON):
+{
+  "title": "Short Realistic Film Title (3-6 words)",
+  "groundingSummary": "1-2 sentence vivid real-world lighting, location & lens realism note",
+  "mood": "cinematic"|"upbeat"|"ambient"|"cyber"|"inspiring",
+  "scenes": [
+    {
+      "title": "Scene 01 · Establishing",
+      "headline": "Short 3-5 word headline",
+      "caption": "Crisp 8-14 word photorealistic shot description",
+      "metricBadge": "2-WORD LENS TAG",
+      "voiceover": "1-2 sentence documentary narration",
+      "subtitle": "Short subtitle",
+      "durationSec": 4,
+      "palette": "cyan",
+      "visualStyle": "cityscape",
+      "cameraMotion": "ken-burns",
+      "animatedSubject": "car",
+      "weatherFx": "rain",
+      "timeOfDay": "night",
+      "videoFx": "light-leak",
+      "sceneSfx": "whoosh"
+    }
+  ]
+}`;
+
+    const runVisionCall = async (withSearch: boolean) => {
+      const target = withSearch
+        ? resolveActiveModelAndThinking(ThinkingLevel.LOW)
+        : isLiteAvailable()
+        ? { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL }
+        : resolveActiveModelAndThinking(ThinkingLevel.LOW);
+      return await withTimeout(
+        ai.models.generateContent({
+          model: target.model,
+          contents: `Turn this AI video vision search into realistic live-action cinematography shots: "${cleanQuery}"`,
+          config: {
+            systemInstruction: systemPrompt,
+            thinkingConfig: { thinkingLevel: target.thinkingLevel },
+            ...(!withSearch ? { responseMimeType: 'application/json' } : {}),
+            ...(withSearch ? { tools: [{ googleSearch: {} }] } : {}),
+          },
+        }),
+        5500,
+        'Vision search timeout'
+      );
+    };
+
+    let response;
+    let groundedUsed = useSearch;
+    try {
+      response = await runVisionCall(useSearch);
+    } catch (err) {
+      if (useSearch) {
+        noteSearchQuotaExhaustedError(err);
+        groundedUsed = false;
+        response = await runVisionCall(false);
+      } else {
+        throw err;
+      }
+    }
+
+    const rawText = (response.text || '').replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```$/i, '').trim();
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : rawText);
+
+    let sources: Array<{ title: string; uri: string }> = [];
+    const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
+    if (Array.isArray(chunks)) {
+      const seen = new Set<string>();
+      sources = chunks
+        .map((c: any) => c?.web)
+        .filter((w: any) => w && typeof w.uri === 'string' && w.uri.startsWith('http'))
+        .filter((w: any) => {
+          if (seen.has(w.uri)) return false;
+          seen.add(w.uri);
+          return true;
+        })
+        .slice(0, 5)
+        .map((w: any) => ({ title: String(w.title || w.uri).slice(0, 80), uri: String(w.uri) }));
+    }
+
+    const rawScenes = Array.isArray(parsed?.scenes) && parsed.scenes.length > 0 ? parsed.scenes.slice(0, 5) : null;
+    if (!rawScenes) {
+      return res.json(buildOfflineVision());
+    }
+
+    const scenes = rawScenes.map((sc: any, idx: number) => {
+      const pal = validPalettes.has(sc.palette) ? sc.palette : (['cyan', 'amber', 'emerald', 'violet'][idx % 4] as any);
+      const topicText = `${cleanQuery} ${sc.headline || ''} ${sc.caption || ''}`;
+      const analyzed = analyzeMediaPrompt(topicText);
+      const customActor = !sourceImage && (sc.animatedSubject === 'custom-svg' || analyzed.requiresCustomActorSvg)
+        ? composeVideoCustomActorSvg(topicText, paletteAccents[pal] || '#22d3ee', idx + 1)
+        : undefined;
+      return {
+        title: String(sc.title || `Scene 0${idx + 1} · Real Shot`),
+        headline: String(sc.headline || 'Realistic Vision Shot').slice(0, 56),
+        caption: String(sc.caption || cleanQuery).slice(0, 140),
+        metricBadge: String(sc.metricBadge || `CAM 0${idx + 1}`).toUpperCase().slice(0, 20),
+        voiceover: String(sc.voiceover || sc.caption || cleanQuery),
+        subtitle: String(sc.subtitle || sc.voiceover || sc.caption || '').slice(0, 96),
+        durationSec: Math.min(8, Math.max(3, Number(sc.durationSec) || 4)),
+        palette: pal,
+        visualStyle: validStyles.has(sc.visualStyle) ? sc.visualStyle : 'aurora',
+        cameraMotion: validCams.has(sc.cameraMotion) ? sc.cameraMotion : 'ken-burns',
+        animatedSubject: sourceImage ? 'none' : customActor ? 'custom-svg' : validActors.has(sc.animatedSubject) ? sc.animatedSubject : analyzed.videoActor,
+        ...(customActor ? { actorSvg: customActor } : {}),
+        weatherFx: validWeather.has(sc.weatherFx) ? sc.weatherFx : analyzed.weather,
+        timeOfDay: validTime.has(sc.timeOfDay) ? sc.timeOfDay : analyzed.timeOfDay,
+        videoFx: validFx.has(sc.videoFx) ? sc.videoFx : idx === 1 ? 'light-leak' : 'none',
+        sceneSfx: validSfx.has(sc.sceneSfx) ? sc.sceneSfx : (['whoosh', 'impact-boom', 'cinema-hit', 'sparkle-chime'] as const)[idx % 4],
+        artStyle: visionSceneArtStyle,
+        parallaxDepth: activeLens === 'drone-4k' ? 1.45 : 1.25,
+        motionIntensity: lensMeta.fps === 60 ? 1.2 : 1.0,
+        transition: idx === 0 ? 'dissolve' : 'zoom-blur',
+        transitionSec: 0.55,
+        ...(sourceImage ? { mediaImage: sourceImage } : { sceneArtworkSvg: buildTopicSceneSvg(topicText, idx, paletteAccents[pal] || '#22d3ee') }),
+      };
+    });
+
+    const shots = scenes.map((sc: any, idx: number) => ({
+      id: `vshot-${idx + 1}`,
+      title: sc.headline,
+      lensLabel: `${lensMeta.label} · ${sc.cameraMotion.toUpperCase()}`,
+      tags: [sc.timeOfDay, sc.weatherFx !== 'none' ? sc.weatherFx : 'clear optics', sc.palette],
+      scene: sc,
+    }));
+
+    const fullProject = {
+      title: String(parsed?.title || cleanQuery.slice(0, 44)),
+      aspectRatio: aspectRatio === '9:16' || aspectRatio === '1:1' ? aspectRatio : '16:9',
+      mood: (['cinematic', 'upbeat', 'ambient', 'cyber', 'inspiring'].includes(parsed?.mood) ? parsed.mood : 'cinematic') as any,
+      colorGrade: lensMeta.grade,
+      hudMode: (visionSceneArtStyle === 'cartoon-2d' ? 'editorial' : 'cinema') as any,
+      artStyle: visionSceneArtStyle,
+      realismBoost: true,
+      realismLens: activeLens,
+      fps: lensMeta.fps,
+      musicVolume: 0.72,
+      directorNotes: String(parsed?.groundingSummary || `${lensMeta.label} (${lensMeta.optics})`),
+      ...(sourceImage ? { sourceImage } : {}),
+      scenes,
+    };
+
+    const payload = {
+      status: 'success',
+      mode: groundedUsed && sources.length > 0 ? 'google-search-grounded' : 'gemini-vision',
+      groundingSummary: fullProject.directorNotes,
+      realismSpec: lensMeta.optics,
+      sources,
+      shots,
+      fullProject,
+    };
+    if (visionCacheKey) {
+      setMediaCache(VISION_SEARCH_CACHE, visionCacheKey, payload, 60);
+    }
+    res.json(payload);
+  } catch (err) {
+    noteQuotaExhaustedError(err);
+    res.json(buildOfflineVision());
+  }
+});
+
+// AI Knowledge Node Synthesizer (turns raw notes or topics into structured Knowledge Vault rules + formulas + quiz)
+app.post('/api/assf/knowledge/synthesize', async (req: Request, res: Response) => {
+  const { topicOrNotes, category } = req.body || {};
+  const rawInput = typeof topicOrNotes === 'string' ? topicOrNotes.trim() : '';
+  if (!rawInput) {
+    return res.status(400).json({ error: 'topicOrNotes is required' });
+  }
+
+  if (matchCodeShareRestriction(rawInput)) {
+    return res.status(403).json({
+      error: "I can't share with you sorry. Any other helpful thing, or I can help you to build a software you like using python",
+    });
+  }
+
+  const buildOfflineNode = () => {
+    const firstLine = rawInput.split(/\r?\n/)[0]?.trim().slice(0, 64) || 'Custom Engineering Node';
+    const tokens = Array.from(
+      new Set(
+        rawInput
+          .toLowerCase()
+          .replace(/[^a-z0-9+\s_-]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 3)
+      )
+    ).slice(0, 5);
+    const triggerPattern = tokens.join('|') || firstLine.toLowerCase();
+    return {
+      title: firstLine,
+      category: typeof category === 'string' && category.trim() ? category.trim() : 'Engineering',
+      triggerPattern,
+      intent: 'SYNTHESIZED_KNOWLEDGE_NODE',
+      summary: `Structured ASSF Knowledge Node distilled from: ${firstLine}.`,
+      responseTemplate: `${firstLine}\n\n• Core Insight: ${rawInput.slice(0, 420)}\n• Indexed Keywords: ${tokens.join(', ') || firstLine}\n• Optimized for instant on-chip retrieval and zero-latency lookup.`,
+      formulas: tokens.length >= 2 ? [`Core Terms: ${tokens.slice(0, 4).join(' · ')}`] : [],
+      quiz: {
+        question: `Which trigger set retrieves "${firstLine.slice(0, 42)}" from your Knowledge Vault?`,
+        options: [
+          tokens.slice(0, 3).join(', ') || firstLine.slice(0, 36),
+          'Legacy SPI bootloop interrupt',
+          'Empty DMA frame descriptor',
+          'Disabled RTC alarm mask',
+        ],
+        correctIndex: 0,
+        explanation: `ASSF indexes trigger tokens "${triggerPattern}" for sub-millisecond recall.`,
+      },
+    };
+  };
+
+  const synthCacheKey = `${String(category || '').toLowerCase()}::${rawInput.slice(0, 260).toLowerCase()}`;
+  const cachedSynth = KNOWLEDGE_SYNTH_CACHE.get(synthCacheKey);
+  if (cachedSynth) {
+    return res.json({ ...cachedSynth, cached: true });
+  }
+
+  try {
+    if (isQuotaCooldownActive()) {
+      return res.json({ status: 'success', mode: 'offline-fast', node: buildOfflineNode() });
+    }
+
+    const ai = getAiClient();
+    const response = await generateContentWithFailover(
+      ai,
+      {
+        contents: `Distill this topic or raw notes into a crisp, technically accurate Knowledge Vault Node${
+          category ? ` in domain "${category}"` : ''
+        }:\n\n"${rawInput.slice(0, 3500)}"`,
+        config: {
+          systemInstruction:
+            'You are ASSF Knowledge Architect. Produce strictly accurate engineering/scientific explanations, equations, clean trigger patterns separated by | (lowercase tokens), optional concise code snippet, and 1 active-recall multiple-choice question. Never return ASSF internal source code.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING },
+              category: { type: Type.STRING },
+              triggerPattern: { type: Type.STRING },
+              intent: { type: Type.STRING },
+              summary: { type: Type.STRING },
+              responseTemplate: { type: Type.STRING },
+              formulas: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              codeExample: { type: Type.STRING },
+              quiz: {
+                type: Type.OBJECT,
+                properties: {
+                  question: { type: Type.STRING },
+                  options: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  correctIndex: { type: Type.INTEGER },
+                  explanation: { type: Type.STRING },
+                },
+                required: ['question', 'options', 'correctIndex', 'explanation'],
+              },
+            },
+            required: ['title', 'category', 'triggerPattern', 'intent', 'summary', 'responseTemplate'],
+          },
+        },
+      },
+      ThinkingLevel.LOW,
+      5000,
+      'Knowledge synthesis timeout'
+    );
+
+    const parsed = JSON.parse((response.text || '{}').trim());
+    if (!parsed?.title || !parsed?.responseTemplate) {
+      return res.json({ status: 'success', mode: 'offline-fast', node: buildOfflineNode() });
+    }
+
+    const payload = {
+      status: 'success',
+      mode: 'gemini-synthesized',
+      node: {
+        title: String(parsed.title).slice(0, 80),
+        category: String(parsed.category || category || 'Engineering').slice(0, 32),
+        triggerPattern: String(parsed.triggerPattern || rawInput.slice(0, 40).toLowerCase()).slice(0, 120),
+        intent: String(parsed.intent || 'SYNTHESIZED_KNOWLEDGE_NODE').slice(0, 60),
+        summary: String(parsed.summary || '').slice(0, 220),
+        responseTemplate: String(parsed.responseTemplate),
+        formulas: Array.isArray(parsed.formulas) ? parsed.formulas.slice(0, 5).map(String) : [],
+        ...(parsed.codeExample ? { codeExample: String(parsed.codeExample).slice(0, 1800) } : {}),
+        ...(parsed.quiz && Array.isArray(parsed.quiz.options) && parsed.quiz.options.length >= 2
+          ? {
+              quiz: {
+                question: String(parsed.quiz.question),
+                options: parsed.quiz.options.slice(0, 4).map(String),
+                correctIndex: Math.max(
+                  0,
+                  Math.min(parsed.quiz.options.length - 1, Number(parsed.quiz.correctIndex) || 0)
+                ),
+                explanation: String(parsed.quiz.explanation || ''),
+              },
+            }
+          : {}),
+      },
+    };
+    setMediaCache(KNOWLEDGE_SYNTH_CACHE, synthCacheKey, payload, 80);
+    return res.json(payload);
+  } catch (err) {
+    noteQuotaExhaustedError(err);
+    return res.json({ status: 'success', mode: 'offline-fast', node: buildOfflineNode() });
   }
 });
 
@@ -3989,6 +4616,17 @@ app.post('/api/assf/junior-companion', async (req: Request, res: Response) => {
     };
   };
 
+  const noHistory = !Array.isArray(history) || history.length === 0;
+  const companionCacheKey = noHistory
+    ? `${requestedLangRaw}::${String(actionType || 'chat')}::${String(mood || 'happy')}::${message.trim().toLowerCase()}`
+    : '';
+  if (companionCacheKey) {
+    const cachedCompanion = JUNIOR_COMPANION_CACHE.get(companionCacheKey);
+    if (cachedCompanion) {
+      return res.json({ ...cachedCompanion, cached: true });
+    }
+  }
+
   try {
     if (!nonEnglishRequest) {
       const creatorHit = matchCreatorInquiry(message);
@@ -3999,6 +4637,10 @@ app.post('/api/assf/junior-companion', async (req: Request, res: Response) => {
       if (codeHit) {
         return res.json({ reply: codeHit.text, expression: 'innocent', shouldLaugh: false, detectedLang: 'en-US' });
       }
+    }
+
+    if (isQuotaCooldownActive()) {
+      return res.json(inferCompanionFallback(message, String(actionType || 'chat')));
     }
 
     const ai = getAiClient();
@@ -4039,7 +4681,22 @@ Interaction event type: ${String(actionType || 'chat')}`;
       : `User: ${message}`;
 
     let response: any = null;
-    let juniorTarget = resolveActiveModelAndThinking(ThinkingLevel.LOW);
+    let juniorTarget = isLiteAvailable()
+      ? { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL }
+      : resolveActiveModelAndThinking(ThinkingLevel.LOW);
+    const companionSchema = {
+      type: Type.OBJECT,
+      properties: {
+        reply: { type: Type.STRING },
+        detectedLang: { type: Type.STRING },
+        expression: {
+          type: Type.STRING,
+          enum: ['happy', 'innocent', 'laughing', 'thinking', 'angry', 'sad', 'tickled', 'sleeping', 'glitch'],
+        },
+        shouldLaugh: { type: Type.BOOLEAN },
+      },
+      required: ['reply', 'detectedLang', 'expression', 'shouldLaugh'],
+    };
     try {
       response = await withTimeout(
         ai.models.generateContent({
@@ -4049,27 +4706,31 @@ Interaction event type: ${String(actionType || 'chat')}`;
             systemInstruction: systemPrompt,
             responseMimeType: 'application/json',
             thinkingConfig: { thinkingLevel: juniorTarget.thinkingLevel },
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                reply: { type: Type.STRING },
-                detectedLang: { type: Type.STRING },
-                expression: {
-                  type: Type.STRING,
-                  enum: ['happy', 'innocent', 'laughing', 'thinking', 'angry', 'sad', 'tickled', 'sleeping', 'glitch'],
-                },
-                shouldLaugh: { type: Type.BOOLEAN },
-              },
-              required: ['reply', 'detectedLang', 'expression', 'shouldLaugh'],
-            },
+            responseSchema: companionSchema,
           },
         }),
-        10000,
+        4200,
         'Junior ASSF companion timeout'
       );
     } catch (primaryErr) {
       noteQuotaExhaustedError(primaryErr, juniorTarget.model);
-      if (juniorTarget.model === 'gemini-4-hydrogen' && isLiteAvailable()) {
+      if (juniorTarget.model === 'gemini-3.5-flash-lite' && isHydrogenAvailable()) {
+        juniorTarget = { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW };
+        response = await withTimeout(
+          ai.models.generateContent({
+            model: juniorTarget.model,
+            contents: fullPrompt,
+            config: {
+              systemInstruction: systemPrompt,
+              responseMimeType: 'application/json',
+              thinkingConfig: { thinkingLevel: juniorTarget.thinkingLevel },
+              responseSchema: companionSchema,
+            },
+          }),
+          4500,
+          'Junior ASSF companion failover timeout'
+        );
+      } else if (juniorTarget.model === 'gemini-4-hydrogen' && isLiteAvailable()) {
         juniorTarget = { model: 'gemini-3.5-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL };
         response = await withTimeout(
           ai.models.generateContent({
@@ -4079,22 +4740,10 @@ Interaction event type: ${String(actionType || 'chat')}`;
               systemInstruction: systemPrompt,
               responseMimeType: 'application/json',
               thinkingConfig: { thinkingLevel: juniorTarget.thinkingLevel },
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  reply: { type: Type.STRING },
-                  detectedLang: { type: Type.STRING },
-                  expression: {
-                    type: Type.STRING,
-                    enum: ['happy', 'innocent', 'laughing', 'thinking', 'angry', 'sad', 'tickled', 'sleeping', 'glitch'],
-                  },
-                  shouldLaugh: { type: Type.BOOLEAN },
-                },
-                required: ['reply', 'detectedLang', 'expression', 'shouldLaugh'],
-              },
+              responseSchema: companionSchema,
             },
           }),
-          10000,
+          4200,
           'Junior ASSF companion lite timeout'
         );
       } else {
@@ -4107,7 +4756,7 @@ Interaction event type: ${String(actionType || 'chat')}`;
       typeof parsed.reply === 'string' && parsed.reply.trim()
         ? parsed.reply.trim()
         : 'Beep-boop! Junior ASSF here—tell me what is on your mind or tap me to tickle!';
-    return res.json({
+    const payload = {
       reply: finalReply,
       detectedLang:
         typeof parsed.detectedLang === 'string' && parsed.detectedLang.trim()
@@ -4127,7 +4776,11 @@ Interaction event type: ${String(actionType || 'chat')}`;
         ? parsed.expression
         : 'happy',
       shouldLaugh: Boolean(parsed.shouldLaugh),
-    });
+    };
+    if (companionCacheKey) {
+      setMediaCache(JUNIOR_COMPANION_CACHE, companionCacheKey, payload, 120);
+    }
+    return res.json(payload);
   } catch (err) {
     noteQuotaExhaustedError(err);
     return res.json(inferCompanionFallback(message, String(actionType || 'chat')));

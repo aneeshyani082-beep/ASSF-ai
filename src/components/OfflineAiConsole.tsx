@@ -2,7 +2,12 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { EdgeInferenceEngine } from '../services/edgeInferenceEngine';
 import { parseOfflineGadgetCommands } from '../services/familyAndGadgetDefaults';
 import { buildOfflineAdaptiveApp, isBuildRequestPrompt } from '../services/appBuilderFallback';
-import { buildOfflineVideoProject, isVideoRequestPrompt } from '../services/videoStudioEngine';
+import {
+  buildImageToVideoProject,
+  buildOfflineVideoProject,
+  detectCartoonicIntent,
+  isVideoRequestPrompt,
+} from '../services/videoStudioEngine';
 import { buildOfflinePhotoProject, isPhotoRequestPrompt } from '../services/photoStudioEngine';
 import {
   buildOfflinePosterProject,
@@ -30,7 +35,9 @@ import {
   ChipSpec,
   FamilyMemberProfile,
   GadgetCommand,
+  OpenArtStylePack,
   SUPPORTED_LANGUAGES,
+  VideoGenerationType,
 } from '../types/edge';
 import {
   AssfCheatCodeMode,
@@ -113,6 +120,8 @@ import {
   Lock,
   Play,
   Square,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 
 interface OfflineAiConsoleProps {
@@ -151,6 +160,8 @@ interface OfflineAiConsoleProps {
     isSlashCommand?: boolean
   ) => { delta: number; totalCoins: number };
   onQuickBuyBooster?: (boosterId: BoosterId) => boolean;
+  onConsumeEditPass?: (kind: 'image' | 'video', actionLabel?: string) => boolean;
+  onRenewPassWithCoins?: (kind: 'image' | 'video' | 'both') => boolean;
   onOpenGameTab?: () => void;
   onConnectOnline?: () => void;
 }
@@ -224,6 +235,8 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   gameState,
   onAwardSolveCoins,
   onQuickBuyBooster,
+  onConsumeEditPass,
+  onRenewPassWithCoins,
   onOpenGameTab,
   onConnectOnline,
 }) => {
@@ -236,6 +249,42 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
   const threadKey = `${activeProjectId}_${activeMember.id}`;
 
   const [appPreviewViewport, setAppPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [isChatExpanded, setIsChatExpanded] = useState<boolean>(false);
+  const chatPointerDownRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (!isChatExpanded) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setIsChatExpanded(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isChatExpanded]);
+
+  const handleChatSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    chatPointerDownRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleChatSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const start = chatPointerDownRef.current;
+    chatPointerDownRef.current = null;
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) return;
+    if (window.getSelection()?.toString().trim()) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        'button, a, input, textarea, select, option, label, canvas, pre, code, img, video, audio, iframe, [role="button"], [data-no-expand-toggle]'
+      )
+    ) {
+      return;
+    }
+    setIsChatExpanded((v) => !v);
+  };
   const [threadsByMember, setThreadsByMember] = useState<Record<string, ChatMessage[]>>(() => {
     try {
       const raw = localStorage.getItem('assf_console_threads_v1');
@@ -1155,7 +1204,14 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
         clearTimeout(abortTimer);
 
         if (!finalPayload) {
-          throw new Error('Incomplete response from stream');
+          if (streamedText.trim().length > 20) {
+            finalPayload = {
+              solution: streamedText,
+              toolsUsed: streamTools.length > 0 ? streamTools : ['Gemini 4 Streaming'],
+            };
+          } else {
+            throw new Error('Incomplete response from stream');
+          }
         }
 
         let solutionText = finalPayload.solution || streamedText || 'Completed.';
@@ -1190,14 +1246,25 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
           setTimeout(() => setFlashSyncToast(null), 3200);
         }
 
+        const detectedStylePack: OpenArtStylePack | undefined = detectCartoonicIntent(effectiveQuery)
+          ? 'cartoon-2d'
+          : undefined;
         const resolvedBuiltVideo: BuiltVideoProject | undefined =
           finalPayload.builtVideo?.scenes?.length
             ? ({
                 ...(finalPayload.builtVideo as BuiltVideoProject),
                 ...(imageToSend && !finalPayload.builtVideo.sourceImage ? { sourceImage: imageToSend } : {}),
+                ...(detectedStylePack ? { artStyle: detectedStylePack } : {}),
+                scenes: (finalPayload.builtVideo as BuiltVideoProject).scenes.map((sc) => ({
+                  ...sc,
+                  ...(imageToSend && !sc.mediaImage ? { mediaImage: imageToSend } : {}),
+                  ...(detectedStylePack ? { artStyle: detectedStylePack } : {}),
+                })),
               } as BuiltVideoProject)
             : isVideoRequestPrompt(effectiveQuery)
-            ? buildOfflineVideoProject(effectiveQuery, imageToSend || undefined)
+            ? detectedStylePack === 'cartoon-2d' && imageToSend
+              ? buildImageToVideoProject(imageToSend, 'cartoon-2d', effectiveQuery)
+              : buildOfflineVideoProject(effectiveQuery, imageToSend || undefined)
             : undefined;
 
         const resolvedBuiltApp: BuiltAppPreview | undefined = resolvedBuiltVideo
@@ -1354,8 +1421,13 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
       );
     }
 
+    const offlineStylePack: OpenArtStylePack | undefined = detectCartoonicIntent(effectiveQuery)
+      ? 'cartoon-2d'
+      : undefined;
     const offlineBuiltVideo = isVideoRequestPrompt(effectiveQuery)
-      ? buildOfflineVideoProject(effectiveQuery, imageToSend || undefined)
+      ? offlineStylePack === 'cartoon-2d' && imageToSend
+        ? buildImageToVideoProject(imageToSend, 'cartoon-2d', effectiveQuery)
+        : buildOfflineVideoProject(effectiveQuery, imageToSend || undefined)
       : undefined;
     const offlineBuiltApp = !imageToSend && !offlineBuiltVideo && isBuildRequestPrompt(effectiveQuery) ? buildOfflineAdaptiveApp(effectiveQuery) : undefined;
     const offlineBuiltPhoto =
@@ -2691,8 +2763,16 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
         </div>
       )}
 
-      {/* Main Console Box — Compact Viewport Height so Composer + Send Button Stay Visible */}
-      <div className="bg-slate-900/60 border border-slate-800 rounded-xl flex flex-col min-h-[360px]">
+      {/* Main Console Box — Touch empty screen space to toggle bigger space <-> original compact shape */}
+      <div
+        onPointerDown={handleChatSurfacePointerDown}
+        onClick={handleChatSurfaceClick}
+        className={`flex flex-col transition-all duration-200 ${
+          isChatExpanded
+            ? 'fixed inset-1 sm:inset-3 z-50 bg-slate-950 border border-cyan-500/60 rounded-xl shadow-2xl'
+            : 'bg-slate-900/60 border border-slate-800 rounded-xl min-h-[360px]'
+        }`}
+      >
         {/* Terminal Header */}
         <div className="bg-slate-950 px-4 py-2.5 border-b border-slate-800 rounded-t-xl flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-slate-400">
           <div className="flex items-center gap-2">
@@ -2702,7 +2782,7 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
             <span className="text-cyan-400">{activeLanguageLabel}</span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
             {isSpeaking && (
               <div className="flex items-center gap-1.5 text-emerald-400 text-[11px] animate-pulse">
                 <Radio className="w-3.5 h-3.5 text-emerald-400" />
@@ -2715,15 +2795,43 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                 </button>
               </div>
             )}
-            <span className="text-slate-500 text-[11px]">Core: {chip.clockMhz} MHz</span>
+            <span className="hidden sm:inline text-slate-500 text-[11px]">Core: {chip.clockMhz} MHz</span>
             <span className="text-emerald-400 font-medium">ASSF v5.0 ONLINE</span>
+            <button
+              type="button"
+              onClick={() => setIsChatExpanded((v) => !v)}
+              className={`px-2 py-1 rounded border text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap ${
+                isChatExpanded
+                  ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                  : 'bg-slate-900 text-cyan-300 border-slate-700 hover:border-cyan-400'
+              }`}
+              title={
+                isChatExpanded
+                  ? 'Tap screen or button to return to original chat size'
+                  : 'Tap chat screen or button for bigger workspace'
+              }
+            >
+              {isChatExpanded ? (
+                <>
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span>Original Shape</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>Bigger Space</span>
+                </>
+              )}
+            </button>
           </div>
         </div>
 
         {/* Messages Stream */}
         <div
           ref={messagesContainerRef}
-          className="flex-1 min-h-[190px] max-h-[36vh] overflow-y-auto p-4 space-y-4 font-mono text-xs"
+          className={`flex-1 min-h-[190px] overflow-y-auto p-4 space-y-4 font-mono text-xs ${
+            isChatExpanded ? 'min-h-0' : 'max-h-[36vh]'
+          }`}
         >
           {messages.map((msg, msgIdx) => (
             <div
@@ -2884,6 +2992,11 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                   <InlineVideoPlayerCard
                     project={msg.builtVideo}
                     onOpenInVideoStudio={onOpenInVideoStudio}
+                    videoEditPasses={gameState?.videoEditPasses}
+                    userCoins={gameState?.coins}
+                    onConsumeEditPass={onConsumeEditPass}
+                    onRenewPassWithCoins={onRenewPassWithCoins}
+                    onOpenJuniorForPass={onOpenGameTab}
                   />
                 )}
 
@@ -2891,6 +3004,12 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                   <InlinePhotoCard
                     photo={msg.builtPhoto}
                     onAnimateToVideo={onOpenInVideoStudio}
+                    imageEditPasses={gameState?.imageEditPasses}
+                    videoEditPasses={gameState?.videoEditPasses}
+                    userCoins={gameState?.coins}
+                    onConsumeEditPass={onConsumeEditPass}
+                    onRenewPassWithCoins={onRenewPassWithCoins}
+                    onOpenJuniorForPass={onOpenGameTab}
                   />
                 )}
 
@@ -3059,39 +3178,122 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
 
         {/* Attached Photo or File Preview Ribbon */}
         {(attachedImage || attachedFile) && (
-          <div className="px-3 py-2 bg-slate-900/90 border-t border-slate-800 flex items-center justify-between gap-3 text-xs font-mono">
-            <div className="flex items-center gap-2 min-w-0">
-              {attachedImage ? (
-                <>
-                  <img
-                    src={attachedImage}
-                    alt="Thumbnail"
-                    className="w-8 h-8 object-cover rounded border border-purple-500/50 shadow-sm shrink-0"
-                  />
-                  <span className="text-purple-300 font-semibold flex items-center gap-1 truncate">
-                    <Camera className="w-3.5 h-3.5 shrink-0" />
-                    Photo Attached (Ready to inspect &amp; solve)
+          <div className="px-3 py-2 bg-slate-900/90 border-t border-slate-800 space-y-2 text-xs font-mono">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                {attachedImage ? (
+                  <>
+                    <img
+                      src={attachedImage}
+                      alt="Thumbnail"
+                      className="w-8 h-8 object-cover rounded border border-purple-500/50 shadow-sm shrink-0"
+                    />
+                    <span className="text-purple-300 font-semibold flex items-center gap-1 truncate">
+                      <Camera className="w-3.5 h-3.5 shrink-0" />
+                      Photo Attached — Choose Image → Video Type or ask AI
+                    </span>
+                  </>
+                ) : attachedFile ? (
+                  <span className="text-cyan-300 font-semibold flex items-center gap-1.5 truncate">
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      File: {attachedFile.name} ({Math.max(1, Math.round(attachedFile.sizeBytes / 1024))} KB)
+                    </span>
                   </span>
-                </>
-              ) : attachedFile ? (
-                <span className="text-cyan-300 font-semibold flex items-center gap-1.5 truncate">
-                  <FileText className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">
-                    File: {attachedFile.name} ({Math.max(1, Math.round(attachedFile.sizeBytes / 1024))} KB)
-                  </span>
-                </span>
-              ) : null}
+                ) : null}
+              </div>
+              <button
+                onClick={() => {
+                  setAttachedImage(null);
+                  setAttachedFile(null);
+                }}
+                className="p-1 text-slate-400 hover:text-rose-400 rounded transition-colors shrink-0"
+                title="Remove Attachment"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <button
-              onClick={() => {
-                setAttachedImage(null);
-                setAttachedFile(null);
-              }}
-              className="p-1 text-slate-400 hover:text-rose-400 rounded transition-colors shrink-0"
-              title="Remove Attachment"
-            >
-              <X className="w-4 h-4" />
-            </button>
+
+            {attachedImage && (
+              <div className="flex flex-wrap items-center gap-1.5 font-sans">
+                <span className="text-[10px] font-mono uppercase text-amber-300 mr-1">
+                  Image → Video:
+                </span>
+                {(
+                  [
+                    {
+                      genType: 'cartoon-2d' as VideoGenerationType,
+                      label: 'Cartoonic 2D Video',
+                      prompt: 'Turn this inserted image into a vibrant Cartoonic 2D Toon animated video with cel outlines and bouncy motion',
+                      highlight: true,
+                    },
+                    {
+                      genType: 'anime-studio' as VideoGenerationType,
+                      label: 'Anime Video',
+                      prompt: 'Turn this inserted image into an Anime Studio animated video with warm painted sky glow',
+                      highlight: false,
+                    },
+                    {
+                      genType: 'pixar-3d' as VideoGenerationType,
+                      label: '3D Cartoon Video',
+                      prompt: 'Turn this inserted image into a stylized 3D Cartoon animated video at 60fps',
+                      highlight: false,
+                    },
+                    {
+                      genType: 'cinematic-live' as VideoGenerationType,
+                      label: 'Live Cinema Video',
+                      prompt: 'Turn this inserted image into a realistic live-action cinematic video',
+                      highlight: false,
+                    },
+                    {
+                      genType: 'viral-reel' as VideoGenerationType,
+                      label: '9:16 Viral Reel',
+                      prompt: 'Turn this inserted image into a fast 9:16 viral hook reel video with beat sync',
+                      highlight: false,
+                    },
+                  ]
+                ).map((opt) => (
+                  <button
+                    key={opt.genType}
+                    type="button"
+                    onClick={() => {
+                      if (isAirGapped) {
+                        const img = attachedImage;
+                        const instantProj = buildImageToVideoProject(img, opt.genType, opt.label);
+                        setAttachedImage(null);
+                        setMessagesForActiveMember((prev) => [
+                          ...prev,
+                          {
+                            id: `u-img-${Date.now()}`,
+                            sender: 'user',
+                            text: opt.prompt,
+                            attachedImage: img,
+                            timestamp: new Date().toLocaleTimeString(),
+                          },
+                          {
+                            id: `ai-img-${Date.now() + 1}`,
+                            sender: 'chip',
+                            text: `Generated ${opt.label} from your inserted image on local silicon.`,
+                            builtVideo: instantProj,
+                            timestamp: new Date().toLocaleTimeString(),
+                          },
+                        ]);
+                        sound.playOtaSuccess();
+                        return;
+                      }
+                      void handleSend(opt.prompt);
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                      opt.highlight
+                        ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-300'
+                        : 'bg-slate-950 hover:border-cyan-400 text-slate-200 border-slate-700'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -3333,6 +3535,10 @@ export const OfflineAiConsole: React.FC<OfflineAiConsoleProps> = ({
                   <span className="text-cyan-300">
                     {Math.max(0, MAX_ONLINE_CHATS_LIMIT - (gameState.onlineChatCount || 0))}/{MAX_ONLINE_CHATS_LIMIT} Chats
                   </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-emerald-300">Img {gameState.imageEditPasses ?? 0}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-violet-300">Vid {gameState.videoEditPasses ?? 0}</span>
                 </button>
                 {onQuickBuyBooster && (
                   <button

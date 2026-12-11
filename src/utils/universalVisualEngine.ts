@@ -347,9 +347,9 @@ export function detectAccurateVideoIntent(promptText: string): boolean {
   if (/\b(website|web app|webapp|store|shop|ecommerce|landing page|dashboard)\b/.test(lower) && !/\b(video|reel|trailer|commercial|promo)\b/.test(lower)) {
     return false;
   }
-  const verb = /\b(make|create|build|generate|produce|render|animate|design|craft|direct|shoot|turn|show|give|want|need|do|compose|prepare|imagine|visualize)\b/.test(lower);
-  const videoNoun = /\b(video|videos|live video|live clip|live reel|reel|reels|short|shorts|trailer|commercial|promo|explainer|animation|animated|anime|cartoon|storyboard|clip|clips|cinema|film|movie|motion|documentary|timelapse|music video|vlog|intro|outro)\b/.test(lower);
-  const explicitVideo = /\b(ai video|live video|live clip|live reel|original video|text to video|image to video|animate this|animate the|make a movie|realistic video|video of|video about|video for|movie of|film of|cartoon of|animation of|anime of|clip of|reel of|short film|timelapse of|slow motion of)\b/.test(lower);
+  const verb = /\b(make|create|build|generate|produce|render|animate|design|craft|direct|shoot|turn|convert|transform|show|give|want|need|do|compose|prepare|imagine|visualize)\b/.test(lower);
+  const videoNoun = /\b(video|videos|vudeo|live video|live clip|live reel|reel|reels|short|shorts|trailer|commercial|promo|explainer|animation|animated|anime|cartoon|cartoonic|cartoonish|toon|storyboard|clip|clips|cinema|film|movie|motion|documentary|timelapse|music video|vlog|intro|outro)\b/.test(lower);
+  const explicitVideo = /\b(ai video|live video|live clip|live reel|original video|text to video|image to video|image-to-video|cartoonic video|cartoon video|animate this|animate the|make a movie|realistic video|video of|video about|video for|movie of|film of|cartoon of|cartoonic of|animation of|anime of|clip of|reel of|short film|timelapse of|slow motion of)\b/.test(lower);
   if (/\b(explain|what is|who invented|how does|calculate|convert|debug)\b/.test(lower) && !explicitVideo) {
     return false;
   }

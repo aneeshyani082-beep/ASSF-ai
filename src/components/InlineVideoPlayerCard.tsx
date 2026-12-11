@@ -29,12 +29,24 @@ import {
   Camera,
   Smartphone,
   Maximize2,
+  Ticket,
+  X,
 } from 'lucide-react';
 import { FullscreenVideoModal } from './FullscreenVideoModal';
+import {
+  COIN_PASS_RENEW_COST,
+  JUNIOR_PASS_GRANT_AMOUNT,
+  MAX_EDIT_PASS_LIMIT,
+} from '../utils/pillowfortGame';
 
 interface InlineVideoPlayerCardProps {
   project: BuiltVideoProject;
   onOpenInVideoStudio?: (project: BuiltVideoProject) => void;
+  videoEditPasses?: number;
+  userCoins?: number;
+  onConsumeEditPass?: (kind: 'image' | 'video', actionLabel?: string) => boolean;
+  onRenewPassWithCoins?: (kind: 'image' | 'video' | 'both') => boolean;
+  onOpenJuniorForPass?: () => void;
 }
 
 const MOOD_OPTIONS: Array<{ value: VideoMood; label: string }> = [
@@ -55,6 +67,11 @@ const GRADE_OPTIONS: Array<{ value: VideoColorGrade; label: string }> = [
 export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
   project,
   onOpenInVideoStudio,
+  videoEditPasses,
+  userCoins = 0,
+  onConsumeEditPass,
+  onRenewPassWithCoins,
+  onOpenJuniorForPass,
 }) => {
   const [currentProject, setCurrentProject] = useState<BuiltVideoProject>(project);
   const [aspect, setAspect] = useState<VideoAspectRatio>(project.aspectRatio || '16:9');
@@ -74,6 +91,7 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
   const [webmUrl, setWebmUrl] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [isFullscreenOpen, setIsFullscreenOpen] = useState(false);
+  const [passEmptyAlert, setPassEmptyAlert] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const elapsedRef = useRef(0);
@@ -308,6 +326,14 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
 
   const handleExtendVideo = async () => {
     if (isExtending || currentProject.scenes.length >= 10) return;
+    if (onConsumeEditPass) {
+      if ((videoEditPasses ?? 0) <= 0 || !onConsumeEditPass('video', 'Inline +2 Video Scenes')) {
+        setPassEmptyAlert(true);
+        sound.playAlarmTone();
+        return;
+      }
+      setPassEmptyAlert(false);
+    }
     setIsExtending(true);
     sound.playFlashTick();
     try {
@@ -371,6 +397,24 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {videoEditPasses !== undefined && (
+            <button
+              type="button"
+              onClick={() => {
+                sound.playFlashTick();
+                onOpenJuniorForPass?.();
+              }}
+              className={`px-2 py-1 rounded border text-[10px] font-mono font-bold flex items-center gap-1 ${
+                videoEditPasses > 0
+                  ? 'bg-violet-950/70 border-violet-500/40 text-violet-200'
+                  : 'bg-rose-950/70 border-rose-500/60 text-rose-300 animate-pulse'
+              }`}
+              title="Video Edit Pass balance (claimed from Junior ASSF)"
+            >
+              <Ticket className="w-3 h-3" />
+              <span>Vid Pass {videoEditPasses}/{MAX_EDIT_PASS_LIMIT}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -560,6 +604,50 @@ export const InlineVideoPlayerCard: React.FC<InlineVideoPlayerCardProps> = ({
           )}
         </div>
       </div>
+
+      {passEmptyAlert && (
+        <div className="px-3.5 py-2 bg-rose-950/60 border-b border-rose-500/50 text-[11px] font-mono flex flex-wrap items-center justify-between gap-2 text-rose-200">
+          <span>
+            Video Edit Pass is empty (0/{MAX_EDIT_PASS_LIMIT}). Claim a free pass from Junior ASSF or renew with Coins!
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenJuniorForPass && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPassEmptyAlert(false);
+                  onOpenJuniorForPass();
+                }}
+                className="px-2.5 py-1 rounded bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold"
+              >
+                Get Pass (Junior ASSF)
+              </button>
+            )}
+            {onRenewPassWithCoins && userCoins >= COIN_PASS_RENEW_COST && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onRenewPassWithCoins('video')) {
+                    sound.playOtaSuccess();
+                    setPassEmptyAlert(false);
+                  }
+                }}
+                className="px-2.5 py-1 rounded bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold"
+              >
+                Renew +{JUNIOR_PASS_GRANT_AMOUNT} ({COIN_PASS_RENEW_COST} Coins)
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setPassEmptyAlert(false)}
+              className="p-1 text-slate-300 hover:text-white"
+              aria-label="Dismiss video pass notice"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Motion Viewport */}
       <div className="p-3 bg-slate-950 flex flex-col items-center gap-2.5">

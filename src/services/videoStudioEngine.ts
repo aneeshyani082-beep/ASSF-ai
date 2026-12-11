@@ -8,17 +8,22 @@ import {
   VideoCaptionPosition,
   VideoColorGrade,
   VideoColorSettings,
+  VideoFontStyle,
   VideoFxType,
+  VideoGenerationType,
   VideoHudMode,
   VideoMood,
   VideoPalette,
+  VideoRealismLens,
   VideoScene,
+  VideoSceneSfx,
   VideoStickerBadge,
   VideoTextAnimation,
   VideoTimeOfDay,
   VideoTransition,
   VideoVisualStyle,
   VideoWeatherType,
+  VisionSearchShotCard,
 } from '../types/edge';
 import { getFilmGrainPatternCanvas } from './photoStudioEngine';
 import {
@@ -91,18 +96,38 @@ export function buildProceduralSceneArtworkSvg(
   return composeVideoBackgroundSvg(topic, accent, sceneIdx + 1);
 }
 
+export function detectCartoonicIntent(prompt: string): boolean {
+  return /\b(cartoon|cartoonic|cartoonish|2d\s*cartoon|toon|cel[\s-]*shad|comic\s*book|looney|animated\s*cartoon)\b/i.test(prompt);
+}
+
 export function buildOfflineVideoProject(prompt: string, sourceImage?: string): BuiltVideoProject {
   const analyzed = analyzeMediaPrompt(prompt);
   const aspectRatio: VideoAspectRatio =
     analyzed.aspectRatio === '9:16' ? '9:16' : analyzed.aspectRatio === '1:1' ? '1:1' : '16:9';
   const mood = analyzed.mood;
+  const isCartoonic = detectCartoonicIntent(prompt);
+  const isAnime = /\b(anime|ghibli|manga)\b/i.test(prompt);
+  const isPixar = /\b(pixar|3d\s*cartoon|stylized\s*3d)\b/i.test(prompt);
+  const resolvedArtStyle: OpenArtStylePack = isCartoonic
+    ? 'cartoon-2d'
+    : isAnime
+    ? 'anime-ghibli'
+    : isPixar
+    ? 'pixar-3d'
+    : 'photoreal-cinema';
   const colorGrade =
-    analyzed.lighting === 'neon-night'
+    isCartoonic
+      ? 'natural'
+      : analyzed.lighting === 'neon-night'
       ? 'cyber-neon'
       : analyzed.lighting === 'golden-hour'
       ? 'warm-sunset'
       : detectColorGradeFromMood(mood);
-  const scenes = buildStoryAccurateVideoScenes(analyzed.cleanPrompt, sourceImage);
+  const scenes = buildStoryAccurateVideoScenes(analyzed.cleanPrompt, sourceImage).map((sc) => ({
+    ...sc,
+    artStyle: resolvedArtStyle,
+    ...(isCartoonic ? { videoFx: 'halftone-pop' as VideoFxType, textAnimation: 'pop-bounce' as VideoTextAnimation } : {}),
+  }));
 
   return {
     title: analyzed.titleCase,
@@ -110,12 +135,215 @@ export function buildOfflineVideoProject(prompt: string, sourceImage?: string): 
     mood,
     colorGrade,
     hudMode: 'cinema',
+    artStyle: resolvedArtStyle,
     fps: /\b(60\s*fps|race|racing|supercar|speed|drone|jet|fighter|rocket|motorcycle)\b/i.test(analyzed.cleanPrompt)
       ? 60
       : 30,
     musicVolume: 0.7,
+    colorSettings: { ...DEFAULT_VIDEO_COLOR_SETTINGS },
     directorNotes: `${analyzed.subjectLabel} · ${analyzed.environmentLabel} (${analyzed.timeOfDay}, ${analyzed.weather}).`,
     ...(sourceImage ? { sourceImage } : {}),
+    scenes,
+  };
+}
+
+export interface VideoGenerationTypeSpec {
+  id: VideoGenerationType;
+  label: string;
+  badge: string;
+  desc: string;
+  artStyle: OpenArtStylePack;
+  aspectRatio: VideoAspectRatio;
+  mood: VideoMood;
+  colorGrade: VideoColorGrade;
+  fps: 30 | 60;
+}
+
+export const VIDEO_GENERATION_TYPES: VideoGenerationTypeSpec[] = [
+  {
+    id: 'cartoon-2d',
+    label: 'Cartoonic 2D Toon',
+    badge: 'CARTOONIC',
+    desc: 'Bold cel ink outlines, vivid toon color pop & bouncy motion',
+    artStyle: 'cartoon-2d',
+    aspectRatio: '16:9',
+    mood: 'upbeat',
+    colorGrade: 'natural',
+    fps: 30,
+  },
+  {
+    id: 'anime-studio',
+    label: 'Anime Studio',
+    badge: 'ANIME',
+    desc: 'Studio Ghibli painted sky bloom & warm cel motion',
+    artStyle: 'anime-ghibli',
+    aspectRatio: '16:9',
+    mood: 'inspiring',
+    colorGrade: 'warm-sunset',
+    fps: 30,
+  },
+  {
+    id: 'pixar-3d',
+    label: '3D Cartoon Film',
+    badge: '3D TOON',
+    desc: 'Glossy 3D character lighting & rich subsurface vibrancy',
+    artStyle: 'pixar-3d',
+    aspectRatio: '16:9',
+    mood: 'upbeat',
+    colorGrade: 'teal-orange',
+    fps: 60,
+  },
+  {
+    id: 'cinematic-live',
+    label: 'Real Live Cinema',
+    badge: 'CINEMA',
+    desc: 'IMAX 65mm anamorphic depth & volumetric lighting',
+    artStyle: 'photoreal-cinema',
+    aspectRatio: '16:9',
+    mood: 'cinematic',
+    colorGrade: 'kodak-film',
+    fps: 30,
+  },
+  {
+    id: 'cyberpunk-3d',
+    label: 'Cyberpunk 3D Action',
+    badge: 'CYBER 3D',
+    desc: 'Raytraced neon rain glow & high-speed synth energy',
+    artStyle: 'cyberpunk-3d',
+    aspectRatio: '16:9',
+    mood: 'cyber',
+    colorGrade: 'cyber-neon',
+    fps: 60,
+  },
+  {
+    id: 'viral-reel',
+    label: '9:16 Viral Hook Reel',
+    badge: '9:16 REEL',
+    desc: 'Fast 2.5s beat-synced cuts, center karaoke captions @ 60fps',
+    artStyle: 'pixar-3d',
+    aspectRatio: '9:16',
+    mood: 'upbeat',
+    colorGrade: 'teal-orange',
+    fps: 60,
+  },
+  {
+    id: 'product-showcase',
+    label: 'Commercial Hero Ad',
+    badge: 'AD PRO',
+    desc: 'Studio rim macro sweeps, audio waveform & sleek callouts',
+    artStyle: 'photoreal-cinema',
+    aspectRatio: '16:9',
+    mood: 'upbeat',
+    colorGrade: 'natural',
+    fps: 60,
+  },
+  {
+    id: 'watercolor-story',
+    label: 'Watercolor Storybook',
+    badge: 'STORYBOOK',
+    desc: 'Hand-inked watercolor wash & gentle storybook drift',
+    artStyle: 'watercolor-ink',
+    aspectRatio: '16:9',
+    mood: 'ambient',
+    colorGrade: 'natural',
+    fps: 30,
+  },
+];
+
+export function buildImageToVideoProject(
+  sourceImage: string,
+  generationType: VideoGenerationType = 'cartoon-2d',
+  customPrompt?: string,
+  preferredAspect?: VideoAspectRatio
+): BuiltVideoProject {
+  const spec = VIDEO_GENERATION_TYPES.find((t) => t.id === generationType) || VIDEO_GENERATION_TYPES[0];
+  const baseTopic = (customPrompt || '').trim() || `${spec.label} visual story`;
+  const aspectRatio = preferredAspect || spec.aspectRatio;
+  const isCartoon = generationType === 'cartoon-2d';
+  const isViral = generationType === 'viral-reel';
+  const isCyber = generationType === 'cyberpunk-3d';
+
+  const palettes: VideoPalette[] = isCartoon
+    ? ['amber', 'cyan', 'rose', 'emerald']
+    : isCyber
+    ? ['cyan', 'violet', 'rose', 'amber']
+    : ['cyan', 'emerald', 'amber', 'violet'];
+
+  const cams: VideoCameraMotion[] = isCartoon
+    ? ['zoom-in', 'pan-right', 'zoom-out', 'ken-burns']
+    : ['ken-burns', 'zoom-in', 'pan-right', 'zoom-out'];
+
+  const captions = isCartoon
+    ? [
+        'Vibrant cartoonic outline pass & playful cel lighting reveal.',
+        'Dynamic toon motion sweep with bold comic highlights.',
+        'Energetic cartoon close-up with lively atmospheric sparkles.',
+        'Playful animated finale frame locked to story rhythm.',
+      ]
+    : [
+        'Establishing animated motion cut generated from inserted photo.',
+        'Smooth multi-plane Steadicam drift with depth lighting.',
+        'Expressive styled atmosphere & color pass across key subject.',
+        'Closing pull-back shot with polished sound & caption finish.',
+      ];
+
+  const shortTitle = (customPrompt || '').trim()
+    ? `${baseTopic.slice(0, 26)} · ${spec.badge}`
+    : `Photo → ${spec.label}`;
+
+  const scenes: VideoScene[] = [0, 1, 2, 3].map((idx) => ({
+    title: `Scene 0${idx + 1} · ${spec.badge}`,
+    headline:
+      idx === 0
+        ? baseTopic.slice(0, 34)
+        : isCartoon
+        ? ['Toon Energy', 'Bold Cel Glow', 'Cartoon Finale'][idx - 1]
+        : ['Motion In Frame', 'Atmosphere Depth', 'Final Cut'][idx - 1],
+    caption: captions[idx],
+    metricBadge: isCartoon ? `TOON 0${idx + 1}` : `${spec.badge} 0${idx + 1}`,
+    voiceover: captions[idx],
+    subtitle: captions[idx].slice(0, 72),
+    durationSec: isViral ? 2.5 : 3.5,
+    palette: palettes[idx % palettes.length],
+    visualStyle: isCartoon ? 'particles' : isCyber ? 'neural' : 'aurora',
+    cameraMotion: cams[idx % cams.length],
+    motionIntensity: isCartoon || isViral ? 1.3 : 1.05,
+    parallaxDepth: 1.25,
+    animatedSubject: 'none',
+    weatherFx: isCartoon ? 'pollen' : isCyber ? 'speedlines' : 'none',
+    timeOfDay: isCyber ? 'night' : isCartoon ? 'day' : 'golden-hour',
+    transition: idx === 0 ? 'dissolve' : isViral || isCartoon ? 'zoom-blur' : 'slide-left',
+    transitionSec: isViral ? 0.3 : 0.45,
+    videoFx: isCartoon && idx === 1 ? 'halftone-pop' : isCyber && idx === 1 ? 'glitch-rgb' : 'none',
+    textAnimation: isViral ? 'karaoke' : isCartoon ? 'pop-bounce' : 'fade-up',
+    captionPosition: isViral ? 'center' : 'bottom',
+    sceneSfx: (['whoosh', 'sparkle-chime', 'impact-boom', 'cinema-hit'] as VideoSceneSfx[])[idx % 4],
+    artStyle: spec.artStyle,
+    fontStyle: isCartoon ? 'impact-bold' : isCyber ? 'cyber-mono' : 'modern-sans',
+    mediaImage: sourceImage,
+  }));
+
+  return {
+    title: shortTitle,
+    aspectRatio,
+    mood: spec.mood,
+    colorGrade: spec.colorGrade,
+    hudMode: isCartoon ? 'editorial' : 'cinema',
+    artStyle: spec.artStyle,
+    generationType,
+    realismBoost: generationType === 'cinematic-live' || generationType === 'product-showcase',
+    styleLock: true,
+    showAudioBars: isViral || generationType === 'product-showcase',
+    fps: spec.fps,
+    musicVolume: 0.72,
+    colorSettings: {
+      ...DEFAULT_VIDEO_COLOR_SETTINGS,
+      contrast: isCartoon ? 118 : 106,
+      saturation: isCartoon ? 136 : 110,
+      grain: isCartoon ? 0 : 28,
+    },
+    directorNotes: `Image-to-Video (${spec.label}): ${spec.desc}`,
+    sourceImage,
     scenes,
   };
 }
@@ -205,11 +433,15 @@ export const OPENART_STYLE_PACKS: Array<{
   grade: VideoColorGrade;
 }> = [
   { id: 'photoreal-cinema', label: 'Photoreal Cinema', desc: 'Anamorphic 35mm realism & shallow depth', grade: 'kodak-film' },
+  { id: 'cartoon-2d', label: '2D Cartoonic', desc: 'Bold toon ink outlines, cel pop & bouncy cartoon vibe', grade: 'natural' },
   { id: 'anime-ghibli', label: 'Anime Studio', desc: 'Painterly cel-shaded skies & luminous bloom', grade: 'warm-sunset' },
   { id: 'cyberpunk-3d', label: 'Cyberpunk 3D', desc: 'Octane neon rim lights & volumetric fog', grade: 'cyber-neon' },
   { id: 'pixar-3d', label: 'Stylized 3D', desc: 'Vivid glossy surfaces & playful subsurface bounce', grade: 'teal-orange' },
   { id: 'watercolor-ink', label: 'Watercolor Ink', desc: 'Textured paper grain & expressive pigment wash', grade: 'natural' },
   { id: 'pixel-synth', label: 'Retro Arcade', desc: 'CRT scanlines & electric synthwave contrast', grade: 'cyber-neon' },
+  { id: 'noir-graphic', label: 'Noir Comic Ink', desc: 'High-contrast silver halide ink & dramatic rim', grade: 'noir-contrast' },
+  { id: 'oil-impasto', label: 'Museum Oil Paint', desc: 'Rich impasto brushwork & warm gallery glaze', grade: 'warm-sunset' },
+  { id: 'hologram-hud', label: 'Hologram Sci-Fi', desc: 'Volumetric HUD gridlines & cyan optical flare', grade: 'cyber-neon' },
 ];
 
 export function enhanceOpenArtDirectorPrompt(
@@ -219,11 +451,15 @@ export function enhanceOpenArtDirectorPrompt(
   const clean = rawPrompt.trim() || 'Futuristic electric sports car driving through rain';
   const styleDescMap: Record<OpenArtStylePack, string> = {
     'photoreal-cinema': 'shot on 35mm anamorphic lens, golden-hour volumetric god rays, crisp bokeh depth',
+    'cartoon-2d': 'vibrant 2D cartoon animation, bold clean ink outlines, expressive cel shading, playful bouncy motion',
     'anime-ghibli': 'hand-painted Studio Ghibli anime scenery, luminous cumulonimbus clouds, cel-shaded motion',
     'cyberpunk-3d': 'Unreal Engine 5 cyberpunk ray-traced neon reflections, holographic rain mist, 60fps tracking',
     'pixar-3d': 'stylized 3D feature animation, glossy rim lighting, vibrant subsurface color scatter',
     'watercolor-ink': 'expressive watercolor pigment washes with fine ink contours and textured ivory grain',
     'pixel-synth': 'retro synthwave arcade aesthetics, neon horizon grid, chromatic light trails',
+    'noir-graphic': 'graphic novel chiaroscuro noir lighting, silver halide contrast, stark silhouette rims',
+    'oil-impasto': 'museum oil impasto brushstrokes, warm amber gallery glaze, layered canvas relief',
+    'hologram-hud': 'futuristic holographic blueprint projection, cyan laser telemetry mesh, 3D orbital DOF',
   };
   const suffix = styleDescMap[artStyle] || styleDescMap['photoreal-cinema'];
   if (clean.toLowerCase().includes(suffix.slice(0, 14).toLowerCase())) {
@@ -476,16 +712,24 @@ function drawCoverWithCameraMotion(
   isPhoto: boolean,
   motionIntensity = 1.0,
   extraTx = 0,
-  blurPx = 0
+  blurPx = 0,
+  transform?: {
+    clipScale?: number;
+    panX?: number;
+    panY?: number;
+    flipHorizontal?: boolean;
+    artStyle?: OpenArtStylePack;
+  }
 ) {
   const amp = Math.max(0.25, Math.min(2.2, motionIntensity));
   let scale = 1.04;
   let tx = 0;
   let ty = 0;
   const smooth = 0.5 - 0.5 * Math.cos(Math.PI * t); // S-curve ease-in-out
-  // Gentle gimbal/handheld organic breathing micro-drift
-  const breatheX = Math.sin(elapsedSec * 0.85) * (w * 0.0035 * amp);
-  const breatheY = Math.cos(elapsedSec * 1.15) * (h * 0.0035 * amp);
+  // Gentle gimbal/handheld organic breathing micro-drift (or bouncy cartoon sway)
+  const isCartoon = transform?.artStyle === 'cartoon-2d';
+  const breatheX = Math.sin(elapsedSec * (isCartoon ? 1.9 : 0.85)) * (w * (isCartoon ? 0.005 : 0.0035) * amp);
+  const breatheY = Math.cos(elapsedSec * (isCartoon ? 2.6 : 1.15)) * (h * (isCartoon ? 0.006 : 0.0035) * amp);
 
   if (cam === 'zoom-in') {
     scale = 1.02 + smooth * 0.14 * amp;
@@ -503,16 +747,36 @@ function drawCoverWithCameraMotion(
     ty = -smooth * (h * 0.025 * amp);
   }
 
+  const userScale = Math.max(0.75, Math.min(1.65, transform?.clipScale ?? 1));
+  const userPanX = ((transform?.panX ?? 0) / 100) * w * 0.45;
+  const userPanY = ((transform?.panY ?? 0) / 100) * h * 0.45;
+  const flipSign = transform?.flipHorizontal ? -1 : 1;
+
   ctx.save();
-  ctx.globalAlpha = Math.max(0, Math.min(1, alpha * (isPhoto ? 0.94 : 0.98)));
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha * (isPhoto ? 0.96 : 0.98)));
   const filterParts: string[] = [];
-  if (isPhoto) filterParts.push('contrast(1.06) saturate(1.12)');
+  const art = transform?.artStyle;
+  if (art === 'cartoon-2d') {
+    filterParts.push('contrast(1.42) saturate(1.65) brightness(1.06)');
+  } else if (art === 'anime-ghibli') {
+    filterParts.push('contrast(1.18) saturate(1.42) brightness(1.06)');
+  } else if (art === 'pixar-3d') {
+    filterParts.push('contrast(1.18) saturate(1.36) brightness(1.04)');
+  } else if (art === 'watercolor-ink') {
+    filterParts.push('contrast(0.95) saturate(1.15) brightness(1.09)');
+  } else if (art === 'noir-graphic') {
+    filterParts.push('grayscale(1) contrast(1.55)');
+  } else if (art === 'oil-impasto') {
+    filterParts.push('contrast(1.24) saturate(1.32) sepia(0.16)');
+  } else if (isPhoto) {
+    filterParts.push('contrast(1.06) saturate(1.12)');
+  }
   if (blurPx > 0.2) filterParts.push(`blur(${blurPx.toFixed(1)}px)`);
   if (filterParts.length > 0) {
     ctx.filter = filterParts.join(' ');
   }
-  ctx.translate(w / 2 + tx + breatheX + extraTx, h / 2 + ty + breatheY);
-  ctx.scale(scale, scale);
+  ctx.translate(w / 2 + tx + breatheX + extraTx + userPanX, h / 2 + ty + breatheY + userPanY);
+  ctx.scale(scale * userScale * flipSign, scale * userScale);
 
   const imgRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
   const canvasRatio = w / h;
@@ -1935,7 +2199,57 @@ function applyOpenArtStylePostPass(
 ) {
   if (!artStyle || artStyle === 'photoreal-cinema') return;
   ctx.save();
-  if (artStyle === 'anime-ghibli') {
+  if (artStyle === 'cartoon-2d') {
+    // Crisp cel-shaded toon pop + bold comic ink outlines & animated sparkles
+    ctx.globalCompositeOperation = 'soft-light';
+    const celLight = ctx.createRadialGradient(w * 0.5, h * 0.4, w * 0.06, w * 0.5, h * 0.5, w * 0.72);
+    celLight.addColorStop(0, 'rgba(255, 255, 255, 0.26)');
+    celLight.addColorStop(0.65, `${accent}18`);
+    celLight.addColorStop(1, 'rgba(15, 23, 42, 0.28)');
+    ctx.fillStyle = celLight;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle toon comic dot texture along perimeter
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.1)';
+    for (let y = 16; y < h; y += 34) {
+      ctx.beginPath();
+      ctx.arc(16, y, 2.2, 0, Math.PI * 2);
+      ctx.arc(w - 16, y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Bold hand-inked double comic frame
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 7;
+    ctx.strokeRect(3.5, 3.5, w - 7, h - 7);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(9, 9, w - 18, h - 18);
+
+    // Animated cartoon star-sparkles near corners
+    const pulse = 0.65 + 0.35 * Math.sin(elapsedSec * 6.5);
+    ctx.fillStyle = '#fde047';
+    ctx.globalAlpha = 0.72 * pulse;
+    const pts = [
+      [w * 0.08, h * 0.16],
+      [w * 0.91, h * 0.22],
+      [w * 0.12, h * 0.82],
+    ];
+    for (const [sx, sy] of pts) {
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 9);
+      ctx.lineTo(sx + 3, sy - 3);
+      ctx.lineTo(sx + 9, sy);
+      ctx.lineTo(sx + 3, sy + 3);
+      ctx.lineTo(sx, sy + 9);
+      ctx.lineTo(sx - 3, sy + 3);
+      ctx.lineTo(sx - 9, sy);
+      ctx.lineTo(sx - 3, sy - 3);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (artStyle === 'anime-ghibli') {
     ctx.globalCompositeOperation = 'screen';
     const skyBloom = ctx.createLinearGradient(0, 0, w, h * 0.65);
     skyBloom.addColorStop(0, 'rgba(125, 211, 252, 0.14)');
@@ -1981,6 +2295,51 @@ function applyOpenArtStylePostPass(
     ctx.fillStyle = accent;
     ctx.globalAlpha = 0.06 + 0.02 * Math.sin(elapsedSec * 4);
     ctx.fillRect(0, 0, w, h);
+  } else if (artStyle === 'noir-graphic') {
+    ctx.globalCompositeOperation = 'saturation';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.88)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.7)';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
+  } else if (artStyle === 'oil-impasto') {
+    ctx.globalCompositeOperation = 'soft-light';
+    const glaze = ctx.createRadialGradient(w * 0.45, h * 0.4, w * 0.05, w * 0.5, h * 0.5, w * 0.72);
+    glaze.addColorStop(0, 'rgba(251, 191, 36, 0.24)');
+    glaze.addColorStop(1, 'rgba(120, 53, 15, 0.28)');
+    ctx.fillStyle = glaze;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(255, 251, 235, 0.08)';
+    ctx.lineWidth = 3;
+    for (let k = 0; k < 14; k++) {
+      const lx = ((k * 137) % w);
+      const ly = ((k * 89) % h);
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(lx + 42, ly - 10);
+      ctx.stroke();
+    }
+  } else if (artStyle === 'hologram-hud') {
+    ctx.globalCompositeOperation = 'screen';
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.14)';
+    ctx.lineWidth = 1;
+    const step = 48;
+    for (let gx = 0; gx < w; gx += step) {
+      ctx.beginPath();
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, h);
+      ctx.stroke();
+    }
+    for (let gy = 0; gy < h; gy += step) {
+      ctx.beginPath();
+      ctx.moveTo(0, gy);
+      ctx.lineTo(w, gy);
+      ctx.stroke();
+    }
+    const scanY = ((elapsedSec * 120) % h);
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.12)';
+    ctx.fillRect(0, scanY, w, 6);
   }
   ctx.restore();
 }
@@ -2057,6 +2416,39 @@ function applyCapCutVideoFx(
       ctx.drawImage(ctx.canvas, 0, 0, w, h);
       ctx.filter = 'none';
     }
+  } else if (fx === 'film-burn') {
+    ctx.globalCompositeOperation = 'screen';
+    const burnProg = 0.5 + 0.5 * Math.sin(elapsedSec * 2.2);
+    const gL = ctx.createRadialGradient(w * 0.08, h * 0.2, 10, w * 0.15, h * 0.25, w * 0.52);
+    gL.addColorStop(0, `rgba(251, 113, 133, ${(0.42 * burnProg).toFixed(3)})`);
+    gL.addColorStop(0.5, `rgba(249, 115, 22, ${(0.24 * burnProg).toFixed(3)})`);
+    gL.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gL;
+    ctx.fillRect(0, 0, w, h);
+  } else if (fx === 'kaleidoscope') {
+    if (ctx.canvas) {
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.24;
+      ctx.save();
+      ctx.translate(w, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(ctx.canvas, 0, 0, w, h);
+      ctx.restore();
+    }
+  } else if (fx === 'halftone-pop') {
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.16)';
+    for (let gy = 14; gy < h; gy += 22) {
+      for (let gx = 14; gx < w; gx += 22) {
+        ctx.beginPath();
+        ctx.arc(gx, gy, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (fx === 'letterbox-pulse') {
+    const pulseBar = Math.round(h * (0.04 + 0.045 * (0.5 + 0.5 * Math.sin(elapsedSec * 3.8))));
+    ctx.fillStyle = '#020617';
+    ctx.fillRect(0, 0, w, pulseBar);
+    ctx.fillRect(0, h - pulseBar, w, pulseBar);
   }
   if (fx !== 'vhs-retro') {
     ctx.globalCompositeOperation = 'screen';
@@ -2065,6 +2457,13 @@ function applyCapCutVideoFx(
     ctx.fillRect(0, 0, w, h);
   }
   ctx.restore();
+}
+
+function resolveFontFamily(fontStyle: VideoFontStyle = 'modern-sans'): string {
+  if (fontStyle === 'editorial-serif') return 'Georgia, "Times New Roman", serif';
+  if (fontStyle === 'cyber-mono') return '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace';
+  if (fontStyle === 'impact-bold') return 'Impact, "Arial Black", system-ui, sans-serif';
+  return 'system-ui, -apple-system, sans-serif';
 }
 
 function drawKineticSubtitles(
@@ -2079,7 +2478,8 @@ function drawKineticSubtitles(
   animation: VideoTextAnimation = 'fade-up',
   position: VideoCaptionPosition = 'bottom',
   hudMode: VideoHudMode = 'cinema',
-  aspect: VideoAspectRatio = '16:9'
+  aspect: VideoAspectRatio = '16:9',
+  fontStyle: VideoFontStyle = 'modern-sans'
 ) {
   const cleanText = text.trim().slice(0, 96);
   if (!cleanText) return;
@@ -2112,7 +2512,7 @@ function drawKineticSubtitles(
   }
 
   const subFont = Math.round((position === 'center' ? 20 : 16) * scaleFactor);
-  ctx.font = `700 ${subFont}px system-ui, -apple-system, sans-serif`;
+  ctx.font = `700 ${subFont}px ${resolveFontFamily(fontStyle)}`;
   const boxPad = Math.round(36 * scaleFactor);
   const measured = ctx.measureText(revealText).width;
   const tw = Math.min(w - Math.round(44 * scaleFactor), measured + boxPad);
@@ -2209,6 +2609,239 @@ function drawStickerBadge(
   ctx.restore();
 }
 
+export interface VisionRealismLensSpec {
+  id: VideoRealismLens;
+  label: string;
+  optics: string;
+  defaultGrade: VideoColorGrade;
+  fps: 30 | 60;
+}
+
+export const VISION_REALISM_LENSES: VisionRealismLensSpec[] = [
+  { id: 'imax-65mm', label: 'IMAX 65mm Photoreal', optics: 'Anamorphic 50mm f/1.4 · Kodak 35mm', defaultGrade: 'kodak-film', fps: 30 },
+  { id: 'drone-4k', label: '4K Aerial Drone', optics: '24mm Wide Gimbal · Smooth Horizon', defaultGrade: 'teal-orange', fps: 60 },
+  { id: 'macro-product', label: 'Studio Macro Commercial', optics: '100mm Macro f/2.8 · Key Rim Light', defaultGrade: 'natural', fps: 60 },
+  { id: 'wildlife-tele', label: 'National Geo Wildlife', optics: '400mm Telephoto · Natural Mist', defaultGrade: 'warm-sunset', fps: 30 },
+  { id: 'scifi-unreal', label: 'Unreal Sci-Fi Cinema', optics: '35mm Raytraced Volumetric Bloom', defaultGrade: 'cyber-neon', fps: 60 },
+];
+
+export interface VisionSearchPreset {
+  id: string;
+  label: string;
+  query: string;
+  lens: VideoRealismLens;
+  tags: string[];
+}
+
+export const VISION_SEARCH_PRESETS: VisionSearchPreset[] = [
+  {
+    id: 'tokyo-neon-chase',
+    label: 'Tokyo Neon Rain Chase',
+    query: 'Cinematic midnight supercar drifting through rain-soaked Shibuya neon Tokyo streets',
+    lens: 'imax-65mm',
+    tags: ['Supercar', 'Night Rain', 'Neon Reflections'],
+  },
+  {
+    id: 'starship-orbit',
+    label: 'Starship Orbital Launch',
+    query: 'Heavy rocket launching at golden hour lifting through clouds into Earth orbit',
+    lens: 'drone-4k',
+    tags: ['Aerospace', 'Golden Hour', 'Launch'],
+  },
+  {
+    id: 'himalaya-sunrise',
+    label: 'Himalayan Drone Sunrise',
+    query: '4K aerial drone soaring over snow-capped Himalayan peaks above golden morning clouds',
+    lens: 'drone-4k',
+    tags: ['Mountains', 'Aerial', 'Sunrise'],
+  },
+  {
+    id: 'ocean-whale-deep',
+    label: 'Bioluminescent Deep Ocean',
+    query: 'Giant humpback whale gliding through glowing turquoise sunlit deep ocean currents',
+    lens: 'wildlife-tele',
+    tags: ['Ocean', 'Wildlife', 'Volumetric Rays'],
+  },
+  {
+    id: 'mars-colony',
+    label: 'Mars Habitat Sunrise',
+    query: 'Futuristic astronauts walking across red Martian canyon toward solar biodome habitat',
+    lens: 'scifi-unreal',
+    tags: ['Mars', 'Sci-Fi', 'Astronauts'],
+  },
+  {
+    id: 'smart-glasses-ad',
+    label: 'AR Smart Glasses Reveal',
+    query: 'Sleek titanium AR smart glasses floating in dark studio with holographic neural interface',
+    lens: 'macro-product',
+    tags: ['Product', 'Macro', 'Commercial'],
+  },
+  {
+    id: 'nordic-train-snow',
+    label: 'Nordic Express Blizzard',
+    query: 'High-speed silver express train cutting across frozen snowy alpine viaduct under aurora sky',
+    lens: 'imax-65mm',
+    tags: ['Train', 'Snow', 'Aurora'],
+  },
+  {
+    id: 'volcano-dragon-epic',
+    label: 'Volcanic Ember Horizon',
+    query: 'Ancient fire dragon rising above glowing volcanic caldera through swirling ash and embers',
+    lens: 'scifi-unreal',
+    tags: ['Fantasy', 'Volcano', 'Embers'],
+  },
+];
+
+export function searchVisionBlueprints(query: string): VisionSearchPreset[] {
+  const clean = query.toLowerCase().trim();
+  if (!clean) return VISION_SEARCH_PRESETS;
+  const tokens = clean.split(/\s+/).filter((t) => t.length >= 2);
+  const scored = VISION_SEARCH_PRESETS.map((preset) => {
+    const hay = `${preset.label} ${preset.query} ${preset.tags.join(' ')}`.toLowerCase();
+    let score = 0;
+    if (hay.includes(clean)) score += 10;
+    for (const tk of tokens) {
+      if (hay.includes(tk)) score += 3;
+    }
+    return { preset, score };
+  }).filter((x) => x.score > 0);
+  scored.sort((a, b) => b.score - a.score);
+  return scored.length > 0 ? scored.map((s) => s.preset) : VISION_SEARCH_PRESETS.slice(0, 4);
+}
+
+export function buildVisionToRealOfflineResult(
+  query: string,
+  lens: VideoRealismLens = 'imax-65mm',
+  sourceImage?: string
+): {
+  groundingSummary: string;
+  realismSpec: string;
+  sources: Array<{ title: string; uri: string }>;
+  shots: VisionSearchShotCard[];
+  fullProject: BuiltVideoProject;
+} {
+  const clean = query.trim() || 'Cinematic sunrise documentary over futuristic city';
+  const lensSpec = VISION_REALISM_LENSES.find((l) => l.id === lens) || VISION_REALISM_LENSES[0];
+  const analyzed = analyzeMediaPrompt(clean);
+  const baseScenes = buildStoryAccurateVideoScenes(analyzed.cleanPrompt, sourceImage);
+  const camCycle: VideoCameraMotion[] = ['ken-burns', 'zoom-in', 'pan-right', 'zoom-out', 'pan-left'];
+  const fxCycle: VideoFxType[] = ['none', 'light-leak', 'film-burn', 'blur-glow'];
+  const sfxCycle: VideoSceneSfx[] = ['whoosh', 'impact-boom', 'cinema-hit', 'sparkle-chime'];
+
+  const upgradedScenes: VideoScene[] = baseScenes.map((sc, idx) => ({
+    ...sc,
+    cameraMotion: lens === 'drone-4k' ? (idx % 2 === 0 ? 'pan-right' : 'zoom-out') : camCycle[idx % camCycle.length],
+    videoFx: lens === 'scifi-unreal' && idx === 1 ? 'blur-glow' : fxCycle[idx % fxCycle.length],
+    sceneSfx: sfxCycle[idx % sfxCycle.length],
+    artStyle: lens === 'scifi-unreal' ? 'cyberpunk-3d' : 'photoreal-cinema',
+    parallaxDepth: lens === 'drone-4k' ? 1.45 : 1.25,
+    motionIntensity: lensSpec.fps === 60 ? 1.2 : 1.0,
+    transition: idx === 0 ? 'dissolve' : 'zoom-blur',
+    transitionSec: 0.55,
+  }));
+
+  const shots: VisionSearchShotCard[] = upgradedScenes.map((sc, idx) => ({
+    id: `vshot-${idx + 1}-${Date.now()}`,
+    title: sc.headline || `Shot 0${idx + 1}`,
+    lensLabel: `${lensSpec.label} · ${(sc.cameraMotion || 'ken-burns').toUpperCase()}`,
+    tags: [
+      sc.timeOfDay && sc.timeOfDay !== 'auto' ? sc.timeOfDay : analyzed.timeOfDay,
+      sc.weatherFx && sc.weatherFx !== 'none' ? sc.weatherFx : 'clear optics',
+      sc.palette,
+    ],
+    scene: sc,
+  }));
+
+  const fullProject: BuiltVideoProject = {
+    title: `${analyzed.titleCase} · Real Cut`,
+    aspectRatio: detectAspectRatioFromPrompt(clean),
+    mood: detectMoodFromPrompt(clean),
+    colorGrade: lensSpec.defaultGrade,
+    hudMode: 'cinema',
+    artStyle: lens === 'scifi-unreal' ? 'cyberpunk-3d' : 'photoreal-cinema',
+    realismBoost: true,
+    realismLens: lens,
+    fps: lensSpec.fps,
+    musicVolume: 0.72,
+    colorSettings: {
+      ...DEFAULT_VIDEO_COLOR_SETTINGS,
+      contrast: 108,
+      saturation: 112,
+      atmosphere: 120,
+      vignette: 52,
+    },
+    directorNotes: `Vision→Real (${lensSpec.label}): ${lensSpec.optics} · ${analyzed.subjectLabel} in ${analyzed.environmentLabel}.`,
+    ...(sourceImage ? { sourceImage } : {}),
+    scenes: upgradedScenes,
+  };
+
+  return {
+    groundingSummary: `Synthesized ${lensSpec.label} realism sequence for "${analyzed.titleCase}" featuring ${analyzed.subjectLabel} set in ${analyzed.environmentLabel} with volumetric lighting and depth parallax.`,
+    realismSpec: lensSpec.optics,
+    sources: [],
+    shots,
+    fullProject,
+  };
+}
+
+function drawVisionToRealPass(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  lens: VideoRealismLens,
+  accent: string,
+  elapsedSec: number,
+  progress: number
+) {
+  ctx.save();
+
+  // 1. Diagonal Volumetric Sun / Key-Light Shafts
+  const rayX = w * (0.28 + 0.12 * Math.sin(progress * Math.PI + elapsedSec * 0.15));
+  const rayGrad = ctx.createLinearGradient(rayX, 0, rayX + w * 0.34, h * 0.85);
+  rayGrad.addColorStop(0, lens === 'scifi-unreal' ? 'rgba(56, 189, 248, 0.14)' : 'rgba(255, 247, 224, 0.13)');
+  rayGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.04)');
+  rayGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.globalCompositeOperation = 'screen';
+  ctx.fillStyle = rayGrad;
+  ctx.beginPath();
+  ctx.moveTo(rayX - w * 0.08, 0);
+  ctx.lineTo(rayX + w * 0.16, 0);
+  ctx.lineTo(rayX + w * 0.52, h);
+  ctx.lineTo(rayX - w * 0.04, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // 2. Anamorphic Horizontal Lens Flare Streak
+  const flareY = h * (lens === 'macro-product' ? 0.36 : 0.24);
+  const flareX = w * (0.35 + 0.3 * Math.sin(elapsedSec * 0.22));
+  const flareGrad = ctx.createLinearGradient(flareX - w * 0.38, flareY, flareX + w * 0.38, flareY);
+  flareGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  flareGrad.addColorStop(0.42, `${accent}1e`);
+  flareGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.28)');
+  flareGrad.addColorStop(0.58, `${accent}1e`);
+  flareGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = flareGrad;
+  ctx.fillRect(0, flareY - 2, w, 4);
+
+  // 3. Horizon Depth Atmospheric Haze & Specular Ground Reflection Sheen
+  ctx.globalCompositeOperation = 'source-over';
+  const hazeGrad = ctx.createLinearGradient(0, h * 0.56, 0, h);
+  hazeGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  hazeGrad.addColorStop(0.45, 'rgba(148, 163, 184, 0.05)');
+  hazeGrad.addColorStop(1, 'rgba(2, 6, 23, 0.22)');
+  ctx.fillStyle = hazeGrad;
+  ctx.fillRect(0, h * 0.56, w, h * 0.44);
+
+  // 4. Subtle 65mm Depth-of-Field Edge Falloff
+  const dofGrad = ctx.createRadialGradient(w * 0.5, h * 0.48, Math.min(w, h) * 0.32, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+  dofGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  dofGrad.addColorStop(1, 'rgba(2, 6, 23, 0.26)');
+  ctx.fillStyle = dofGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.restore();
+}
+
 export function getSceneAtTime(
   scenes: VideoScene[],
   elapsedSec: number
@@ -2280,9 +2913,24 @@ export function renderVideoSceneFrame(
 
   const incomingVis = resolveSceneVisualImage(project, scene, sceneIdx);
 
+  const incomingTransform = {
+    clipScale: scene.clipScale,
+    panX: scene.panX,
+    panY: scene.panY,
+    flipHorizontal: scene.flipHorizontal,
+    artStyle: scene.artStyle || project.artStyle,
+  };
+
   if (inTrans && transitionType === 'dissolve') {
     const prevScene = scenes[sceneIdx - 1];
     const prevVis = resolveSceneVisualImage(project, prevScene, sceneIdx - 1);
+    const prevTransform = {
+      clipScale: prevScene.clipScale,
+      panX: prevScene.panX,
+      panY: prevScene.panY,
+      flipHorizontal: prevScene.flipHorizontal,
+      artStyle: prevScene.artStyle || project.artStyle,
+    };
     if (prevVis.img) {
       drawCoverWithCameraMotion(
         ctx,
@@ -2294,7 +2942,10 @@ export function renderVideoSceneFrame(
         elapsedSec,
         1 - easeTrans,
         prevVis.isPhoto,
-        prevScene.motionIntensity ?? 1.0
+        prevScene.motionIntensity ?? 1.0,
+        0,
+        0,
+        prevTransform
       );
     }
     if (incomingVis.img) {
@@ -2308,12 +2959,22 @@ export function renderVideoSceneFrame(
         elapsedSec,
         easeTrans,
         incomingVis.isPhoto,
-        incomingMotion
+        incomingMotion,
+        0,
+        0,
+        incomingTransform
       );
     }
   } else if (inTrans && transitionType === 'slide-left') {
     const prevScene = scenes[sceneIdx - 1];
     const prevVis = resolveSceneVisualImage(project, prevScene, sceneIdx - 1);
+    const prevTransform = {
+      clipScale: prevScene.clipScale,
+      panX: prevScene.panX,
+      panY: prevScene.panY,
+      flipHorizontal: prevScene.flipHorizontal,
+      artStyle: prevScene.artStyle || project.artStyle,
+    };
     if (prevVis.img) {
       drawCoverWithCameraMotion(
         ctx,
@@ -2326,7 +2987,9 @@ export function renderVideoSceneFrame(
         1,
         prevVis.isPhoto,
         prevScene.motionIntensity ?? 1.0,
-        -easeTrans * w
+        -easeTrans * w,
+        0,
+        prevTransform
       );
     }
     if (incomingVis.img) {
@@ -2341,12 +3004,21 @@ export function renderVideoSceneFrame(
         1,
         incomingVis.isPhoto,
         incomingMotion,
-        (1 - easeTrans) * w
+        (1 - easeTrans) * w,
+        0,
+        incomingTransform
       );
     }
   } else if (inTrans && transitionType === 'fade-black') {
     const prevScene = scenes[sceneIdx - 1];
     const prevVis = resolveSceneVisualImage(project, prevScene, sceneIdx - 1);
+    const prevTransform = {
+      clipScale: prevScene.clipScale,
+      panX: prevScene.panX,
+      panY: prevScene.panY,
+      flipHorizontal: prevScene.flipHorizontal,
+      artStyle: prevScene.artStyle || project.artStyle,
+    };
     if (transProg < 0.5) {
       if (prevVis.img) {
         drawCoverWithCameraMotion(
@@ -2359,7 +3031,10 @@ export function renderVideoSceneFrame(
           elapsedSec,
           Math.max(0, 1 - transProg * 2),
           prevVis.isPhoto,
-          prevScene.motionIntensity ?? 1.0
+          prevScene.motionIntensity ?? 1.0,
+          0,
+          0,
+          prevTransform
         );
       }
     } else if (incomingVis.img) {
@@ -2373,12 +3048,22 @@ export function renderVideoSceneFrame(
         elapsedSec,
         Math.min(1, (transProg - 0.5) * 2),
         incomingVis.isPhoto,
-        incomingMotion
+        incomingMotion,
+        0,
+        0,
+        incomingTransform
       );
     }
   } else if (inTrans && transitionType === 'zoom-blur') {
     const prevScene = scenes[sceneIdx - 1];
     const prevVis = resolveSceneVisualImage(project, prevScene, sceneIdx - 1);
+    const prevTransform = {
+      clipScale: prevScene.clipScale,
+      panX: prevScene.panX,
+      panY: prevScene.panY,
+      flipHorizontal: prevScene.flipHorizontal,
+      artStyle: prevScene.artStyle || project.artStyle,
+    };
     const blurAmt = Math.sin(transProg * Math.PI) * 10;
     if (prevVis.img && transProg < 0.65) {
       drawCoverWithCameraMotion(
@@ -2393,7 +3078,8 @@ export function renderVideoSceneFrame(
         prevVis.isPhoto,
         1.4,
         0,
-        blurAmt
+        blurAmt,
+        prevTransform
       );
     }
     if (incomingVis.img) {
@@ -2409,7 +3095,8 @@ export function renderVideoSceneFrame(
         incomingVis.isPhoto,
         incomingMotion,
         0,
-        blurAmt * 0.7
+        blurAmt * 0.7,
+        incomingTransform
       );
     }
   } else if (incomingVis.img) {
@@ -2423,7 +3110,10 @@ export function renderVideoSceneFrame(
       elapsedSec,
       1,
       incomingVis.isPhoto,
-      incomingMotion
+      incomingMotion,
+      0,
+      0,
+      incomingTransform
     );
   }
 
@@ -2488,9 +3178,20 @@ export function renderVideoSceneFrame(
     ctx.restore();
   }
 
-  // Layer 6: Optical color grade, film grain, OpenArt Art Style & CapCut Video FX
+  // Layer 6: Optical color grade, film grain, OpenArt Art Style, Vision-to-Real Optics & CapCut Video FX
   applyColorGradeAndOpticalFinish(ctx, w, h, colorGrade, motionElapsed, colorSettings);
   applyOpenArtStylePostPass(ctx, w, h, scene.artStyle || project.artStyle || 'photoreal-cinema', accent, motionElapsed);
+  if (project.realismBoost || (scene.artStyle || project.artStyle || 'photoreal-cinema') === 'photoreal-cinema') {
+    drawVisionToRealPass(
+      ctx,
+      w,
+      h,
+      project.realismLens || 'imax-65mm',
+      accent,
+      motionElapsed,
+      t
+    );
+  }
   applyCapCutVideoFx(ctx, w, h, scene.videoFx || 'none', accent, motionElapsed, sceneLocal);
 
   // Per-clip Fade In / Fade Out shutter curve
@@ -2534,8 +3235,8 @@ export function renderVideoSceneFrame(
       ctx.font = `700 ${Math.round(12 * scaleFactor)}px monospace`;
       ctx.fillText(`ASSF AI CINEMA  ·  ${colorGrade.toUpperCase()}`, padX, boxY + Math.round(8 * scaleFactor));
 
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = `700 ${Math.round(30 * scaleFactor)}px system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = scene.headlineColor || '#f8fafc';
+      ctx.font = `700 ${Math.round(30 * scaleFactor)}px ${resolveFontFamily(scene.fontStyle)}`;
       ctx.fillText(project.title.slice(0, 38), padX, boxY + Math.round(44 * scaleFactor));
       ctx.restore();
     } else {
@@ -2582,9 +3283,9 @@ export function renderVideoSceneFrame(
     ctx.fillStyle = '#020617';
     ctx.fillText(badgeText, padX + Math.round(13 * scaleFactor) + offsetX, startY + Math.round(20 * scaleFactor));
 
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = scene.headlineColor || '#f8fafc';
     const hlSize = Math.round((aspect === '16:9' ? 46 : 34) * scaleFactor);
-    ctx.font = `800 ${hlSize}px system-ui, -apple-system, sans-serif`;
+    ctx.font = `800 ${hlSize}px ${resolveFontFamily(scene.fontStyle)}`;
     const maxTextWidth = Math.round(aspect === '16:9' ? w * 0.56 : w - padX * 2);
     const nextY = wrapText(
       ctx,
@@ -2597,8 +3298,27 @@ export function renderVideoSceneFrame(
 
     ctx.fillStyle = '#cbd5e1';
     const capSize = Math.round(20 * scaleFactor);
-    ctx.font = `500 ${capSize}px system-ui, -apple-system, sans-serif`;
+    ctx.font = `500 ${capSize}px ${resolveFontFamily(scene.fontStyle)}`;
     wrapText(ctx, scene.caption, padX + offsetX, nextY + Math.round(10 * scaleFactor), maxTextWidth, Math.round(28 * scaleFactor));
+    ctx.restore();
+  }
+
+  // Real-time Animated Audio Spectrum Bars overlay (CapCut music pulse visualizer)
+  if (project.showAudioBars) {
+    ctx.save();
+    const barCount = 24;
+    const totalBarW = Math.min(w * 0.42, 340 * scaleFactor);
+    const gap = Math.max(2, totalBarW / barCount * 0.32);
+    const singleW = Math.max(2, (totalBarW - gap * (barCount - 1)) / barCount);
+    const startBarX = w - totalBarW - padX;
+    const baseBarY = hudMode === 'cinema' ? h - Math.round(h * 0.08) : h - Math.round(22 * scaleFactor);
+    ctx.fillStyle = accent;
+    for (let b = 0; b < barCount; b++) {
+      const freq = 4.5 + (b % 5) * 1.9;
+      const barH = Math.round((6 + 22 * Math.abs(Math.sin(elapsedSec * freq + b * 0.55))) * scaleFactor);
+      ctx.globalAlpha = 0.72;
+      ctx.fillRect(startBarX + b * (singleW + gap), baseBarY - barH, singleW, barH);
+    }
     ctx.restore();
   }
 
@@ -2618,7 +3338,8 @@ export function renderVideoSceneFrame(
         scene.textAnimation || 'fade-up',
         scene.captionPosition || 'bottom',
         hudMode,
-        aspect
+        aspect,
+        scene.fontStyle || 'modern-sans'
       );
     }
   }
@@ -2784,6 +3505,204 @@ function scheduleMoodSoundtrack(
   return cleanups;
 }
 
+function triggerSynthSfx(
+  audioCtx: AudioContext,
+  destination: AudioNode,
+  sfx: VideoSceneSfx,
+  startAt: number,
+  volume = 0.65
+) {
+  if (!sfx || sfx === 'none') return;
+  const vol = Math.max(0.05, Math.min(0.42, volume * 0.35));
+  if (sfx === 'whoosh') {
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(180, startAt);
+    osc.frequency.exponentialRampToValueAtTime(920, startAt + 0.16);
+    osc.frequency.exponentialRampToValueAtTime(140, startAt + 0.36);
+    g.gain.setValueAtTime(0.001, startAt);
+    g.gain.exponentialRampToValueAtTime(vol, startAt + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, startAt + 0.38);
+    osc.connect(g);
+    g.connect(destination);
+    osc.start(startAt);
+    osc.stop(startAt + 0.4);
+  } else if (sfx === 'impact-boom' || sfx === 'cinema-hit') {
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = sfx === 'cinema-hit' ? 'sawtooth' : 'sine';
+    osc.frequency.setValueAtTime(sfx === 'cinema-hit' ? 160 : 120, startAt);
+    osc.frequency.exponentialRampToValueAtTime(38, startAt + 0.45);
+    g.gain.setValueAtTime(vol * 1.25, startAt);
+    g.gain.exponentialRampToValueAtTime(0.001, startAt + 0.48);
+    osc.connect(g);
+    g.connect(destination);
+    osc.start(startAt);
+    osc.stop(startAt + 0.5);
+  } else if (sfx === 'glitch-zap') {
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(760, startAt);
+    osc.frequency.setValueAtTime(320, startAt + 0.05);
+    osc.frequency.setValueAtTime(980, startAt + 0.1);
+    osc.frequency.exponentialRampToValueAtTime(210, startAt + 0.22);
+    g.gain.setValueAtTime(vol * 0.7, startAt);
+    g.gain.exponentialRampToValueAtTime(0.001, startAt + 0.24);
+    osc.connect(g);
+    g.connect(destination);
+    osc.start(startAt);
+    osc.stop(startAt + 0.25);
+  } else if (sfx === 'cyber-riser') {
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, startAt);
+    osc.frequency.exponentialRampToValueAtTime(880, startAt + 0.48);
+    g.gain.setValueAtTime(0.001, startAt);
+    g.gain.exponentialRampToValueAtTime(vol * 0.85, startAt + 0.42);
+    g.gain.exponentialRampToValueAtTime(0.001, startAt + 0.52);
+    osc.connect(g);
+    g.connect(destination);
+    osc.start(startAt);
+    osc.stop(startAt + 0.54);
+  } else if (sfx === 'sparkle-chime') {
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      const t0 = startAt + idx * 0.055;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.exponentialRampToValueAtTime(vol * 0.65, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.34);
+      osc.connect(g);
+      g.connect(destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.36);
+    });
+  }
+}
+
+export function playSingleSceneSfx(sfx: VideoSceneSfx, volume = 0.65): void {
+  if (!sfx || sfx === 'none' || typeof window === 'undefined') return;
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const audioCtx: AudioContext = new AudioCtx();
+    triggerSynthSfx(audioCtx, audioCtx.destination, sfx, audioCtx.currentTime, volume);
+    setTimeout(() => audioCtx.close().catch(() => {}), 800);
+  } catch {
+    // Ignore autoplay restriction
+  }
+}
+
+export function scheduleProjectSceneSfx(
+  audioCtx: AudioContext,
+  destination: AudioNode,
+  scenes: VideoScene[],
+  volume = 0.65
+): void {
+  let cursor = 0;
+  for (const sc of scenes) {
+    if (sc.sceneSfx && sc.sceneSfx !== 'none') {
+      triggerSynthSfx(audioCtx, destination, sc.sceneSfx, audioCtx.currentTime + cursor, volume);
+    }
+    cursor += Math.max(2, sc.durationSec || 4);
+  }
+}
+
+export function generateSrtFromProject(project: BuiltVideoProject): string {
+  const formatTime = (sec: number) => {
+    const ms = Math.round((sec % 1) * 1000);
+    const total = Math.floor(sec);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+  };
+  let cursor = 0;
+  return project.scenes
+    .map((sc, i) => {
+      const dur = Math.max(2, sc.durationSec || 4);
+      const start = formatTime(cursor);
+      const end = formatTime(cursor + dur);
+      cursor += dur;
+      const line = (sc.subtitle || sc.voiceover || sc.caption || sc.headline).trim();
+      return `${i + 1}\n${start} --> ${end}\n${line}\n`;
+    })
+    .join('\n');
+}
+
+export async function renderStoryboardContactSheetBlob(
+  project: BuiltVideoProject,
+  aspect: VideoAspectRatio
+): Promise<Blob | null> {
+  if (typeof document === 'undefined' || !project.scenes.length) return null;
+  await preloadVideoProjectAssets(project);
+
+  const cellW = aspect === '9:16' ? 360 : aspect === '1:1' ? 420 : 480;
+  const cellH = aspect === '9:16' ? 640 : aspect === '1:1' ? 420 : 270;
+  const cols = project.scenes.length <= 2 ? project.scenes.length : aspect === '9:16' ? 3 : 2;
+  const rows = Math.ceil(project.scenes.length / cols);
+  const pad = 28;
+  const headerH = 84;
+  const sheetW = pad + cols * (cellW + pad);
+  const sheetH = headerH + rows * (cellH + 48 + pad);
+
+  const sheet = document.createElement('canvas');
+  sheet.width = sheetW;
+  sheet.height = sheetH;
+  const sCtx = sheet.getContext('2d');
+  if (!sCtx) return null;
+
+  sCtx.fillStyle = '#020617';
+  sCtx.fillRect(0, 0, sheetW, sheetH);
+  sCtx.fillStyle = '#22d3ee';
+  sCtx.font = 'bold 22px system-ui, sans-serif';
+  sCtx.fillText(`${project.title} — Director Storyboard Sheet`, pad, 42);
+  sCtx.fillStyle = '#94a3b8';
+  sCtx.font = '13px monospace';
+  sCtx.fillText(
+    `${project.scenes.length} Scenes · ${aspect} · ${project.artStyle || 'photoreal-cinema'} · ${project.colorGrade || 'kodak-film'}`,
+    pad,
+    66
+  );
+
+  const frameCanvas = document.createElement('canvas');
+  frameCanvas.width = cellW;
+  frameCanvas.height = cellH;
+  const fCtx = frameCanvas.getContext('2d');
+  if (!fCtx) return null;
+
+  let accumSec = 0;
+  for (let i = 0; i < project.scenes.length; i++) {
+    const sc = project.scenes[i];
+    const dur = Math.max(2, sc.durationSec || 4);
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const x = pad + col * (cellW + pad);
+    const y = headerH + row * (cellH + 48 + pad);
+
+    renderVideoSceneFrame(fCtx, cellW, cellH, project, accumSec + dur * 0.45, aspect, true);
+    sCtx.drawImage(frameCanvas, x, y);
+    sCtx.strokeStyle = '#1e293b';
+    sCtx.lineWidth = 2;
+    sCtx.strokeRect(x, y, cellW, cellH);
+
+    sCtx.fillStyle = '#f8fafc';
+    sCtx.font = 'bold 13px monospace';
+    sCtx.fillText(`#${i + 1} ${sc.headline.slice(0, 32)} (${dur}s)`, x, y + cellH + 22);
+    sCtx.fillStyle = '#94a3b8';
+    sCtx.font = '11px sans-serif';
+    sCtx.fillText((sc.caption || sc.voiceover || '').slice(0, 56), x, y + cellH + 40);
+    accumSec += dur;
+  }
+
+  return new Promise<Blob | null>((resolve) => sheet.toBlob((blob) => resolve(blob), 'image/png'));
+}
+
 export function startLiveMoodSoundtrack(
   mood: VideoMood,
   totalSec: number,
@@ -2888,6 +3807,9 @@ export async function renderProjectToWebmBlob(
       } else {
         scheduleMoodSoundtrack(audioCtx, dest, project.mood || 'cinematic', totalSec, vol);
       }
+
+      // Mix per-scene CapCut transition SFX into exported video audio stream
+      scheduleProjectSceneSfx(audioCtx, dest, project.scenes, vol);
 
       // Schedule per-scene recorded mic voiceovers cleanly into the exported WebM audio mix
       let sceneCursor = 0;
@@ -3135,7 +4057,16 @@ export function applyOfflineAiVideoEdit(
   }
 
   // CapCut & OpenArt Pro Copilot Directives (Video FX, Art Style, Karaoke Captions, Beat Sync)
-  if (/\b(anime|ghibli|cel\s*shad)\b/.test(lower)) {
+  if (/\b(cartoon|cartoonic|cartoonish|2d\s*cartoon|toon|comic\s*style)\b/.test(lower)) {
+    next.artStyle = 'cartoon-2d';
+    next.colorGrade = 'natural';
+    next.scenes = next.scenes.map((sc) => ({
+      ...sc,
+      artStyle: 'cartoon-2d',
+      textAnimation: 'pop-bounce',
+    }));
+    changes.push('Applied OpenArt 2D Cartoonic cel-shaded style');
+  } else if (/\b(anime|ghibli|cel\s*shad)\b/.test(lower)) {
     next.artStyle = 'anime-ghibli';
     next.colorGrade = 'warm-sunset';
     next.scenes = next.scenes.map((sc) => ({ ...sc, artStyle: 'anime-ghibli' }));
@@ -3145,11 +4076,11 @@ export function applyOfflineAiVideoEdit(
     next.colorGrade = 'cyber-neon';
     next.scenes = next.scenes.map((sc) => ({ ...sc, artStyle: 'cyberpunk-3d' }));
     changes.push('Applied OpenArt Cyberpunk 3D style pack');
-  } else if (/\b(pixar|stylized 3d|cartoon)\b/.test(lower)) {
+  } else if (/\b(pixar|stylized 3d|3d\s*cartoon)\b/.test(lower)) {
     next.artStyle = 'pixar-3d';
     next.colorGrade = 'teal-orange';
     next.scenes = next.scenes.map((sc) => ({ ...sc, artStyle: 'pixar-3d' }));
-    changes.push('Applied OpenArt Stylized 3D pack');
+    changes.push('Applied OpenArt Stylized 3D Cartoon pack');
   } else if (/\b(watercolor|ink|paint)\b/.test(lower)) {
     next.artStyle = 'watercolor-ink';
     next.scenes = next.scenes.map((sc) => ({ ...sc, artStyle: 'watercolor-ink' }));
@@ -3158,6 +4089,21 @@ export function applyOfflineAiVideoEdit(
     next.artStyle = 'pixel-synth';
     next.scenes = next.scenes.map((sc) => ({ ...sc, artStyle: 'pixel-synth' }));
     changes.push('Applied OpenArt Retro Arcade style');
+  } else if (/\b(noir comic|graphic ink)\b/.test(lower)) {
+    next.artStyle = 'noir-graphic';
+    next.colorGrade = 'noir-contrast';
+    next.scenes = next.scenes.map((sc) => ({ ...sc, artStyle: 'noir-graphic' }));
+    changes.push('Applied OpenArt Noir Comic Ink style');
+  } else if (/\b(oil|impasto|museum)\b/.test(lower)) {
+    next.artStyle = 'oil-impasto';
+    next.colorGrade = 'warm-sunset';
+    next.scenes = next.scenes.map((sc) => ({ ...sc, artStyle: 'oil-impasto' }));
+    changes.push('Applied OpenArt Museum Oil Paint style');
+  } else if (/\b(hologram|hud|blueprint)\b/.test(lower)) {
+    next.artStyle = 'hologram-hud';
+    next.colorGrade = 'cyber-neon';
+    next.scenes = next.scenes.map((sc) => ({ ...sc, artStyle: 'hologram-hud' }));
+    changes.push('Applied OpenArt Hologram Sci-Fi HUD style');
   }
 
   if (/\b(glitch\s*(?:fx|effect|rgb)|rgb\s*split)\b/.test(lower)) {
@@ -3166,9 +4112,21 @@ export function applyOfflineAiVideoEdit(
   } else if (/\b(vhs|camcorder|90s\s*tape)\b/.test(lower)) {
     next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'vhs-retro' }));
     changes.push('Added CapCut VHS Retro tape overlay');
-  } else if (/\b(light\s*leak|film\s*burn)\b/.test(lower)) {
+  } else if (/\b(film\s*burn)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'film-burn' }));
+    changes.push('Added organic CapCut Film Burn leak FX');
+  } else if (/\b(light\s*leak)\b/.test(lower)) {
     next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'light-leak' }));
     changes.push('Added warm CapCut Light Leak overlay');
+  } else if (/\b(kaleidoscope|mirror)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'kaleidoscope' }));
+    changes.push('Added CapCut Kaleidoscope Mirror FX');
+  } else if (/\b(halftone|comic dots)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'halftone-pop' }));
+    changes.push('Added Pop Halftone overlay');
+  } else if (/\b(letterbox\s*pulse|pulse\s*bars)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'letterbox-pulse' }));
+    changes.push('Added dynamic Letterbox Pulse framing');
   } else if (/\b(strobe|beat\s*flash)\b/.test(lower)) {
     next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'flash-beat' }));
     changes.push('Added rhythmic CapCut Beat Flash FX');
@@ -3178,6 +4136,28 @@ export function applyOfflineAiVideoEdit(
   } else if (/\b(bloom|dreamy\s*glow)\b/.test(lower)) {
     next.scenes = next.scenes.map((sc) => ({ ...sc, videoFx: 'blur-glow' }));
     changes.push('Added soft Dream Bloom FX');
+  }
+
+  if (/\b(audio\s*bars|visualizer|spectrum|waveform)\b/.test(lower)) {
+    next.showAudioBars = true;
+    changes.push('Enabled animated Audio Spectrum visualizer bars');
+  }
+
+  if (/\b(serif|editorial font|magazine)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, fontStyle: 'editorial-serif' }));
+    changes.push('Switched typography to Editorial Serif');
+  } else if (/\b(mono|terminal|code font)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, fontStyle: 'cyber-mono' }));
+    changes.push('Switched typography to Cyber Mono');
+  } else if (/\b(impact|bold poster)\b/.test(lower)) {
+    next.scenes = next.scenes.map((sc) => ({ ...sc, fontStyle: 'impact-bold' }));
+    changes.push('Switched typography to Impact Bold');
+  }
+
+  if (/\b(whoosh|sfx|sound effects|impact boom)\b/.test(lower)) {
+    const sfxList: VideoSceneSfx[] = ['whoosh', 'impact-boom', 'glitch-zap', 'sparkle-chime'];
+    next.scenes = next.scenes.map((sc, i) => ({ ...sc, sceneSfx: sfxList[i % sfxList.length] }));
+    changes.push('Added transition SFX cues on SFX1 audio track');
   }
 
   if (/\b(karaoke|word\s*highlight|capcut\s*captions)\b/.test(lower)) {

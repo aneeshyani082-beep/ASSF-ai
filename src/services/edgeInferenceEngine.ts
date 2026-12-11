@@ -12,6 +12,7 @@ import {
 import {
   extractAndVerifyInlineMath,
   findDeepKnowledgeFallback,
+  searchKnowledgeAtlas,
 } from '../utils/deepAccuracyKnowledge';
 
 // Factory knowledge bank (v1.0.0) pre-flashed into chip ROM for ASSF
@@ -1627,6 +1628,30 @@ export class EdgeInferenceEngine {
     }
     this.rebuildIndex();
     this.saveState();
+  }
+
+  // Remove a custom or user-added knowledge item by ID
+  public removeKnowledgeItem(id: string) {
+    this.knowledgeBank = this.knowledgeBank.filter((k) => k.id !== id);
+    this.rebuildIndex();
+    this.saveState();
+  }
+
+  // Unified semantic search across both on-chip Knowledge Bank and Deep Atlas
+  public searchSemanticKnowledge(query: string, limit = 8) {
+    const atlasHits = searchKnowledgeAtlas(query, limit);
+    const clean = query.toLowerCase().trim();
+    const bankHits = this.knowledgeBank
+      .filter((k) =>
+        !clean
+          ? true
+          : k.triggerPattern.toLowerCase().includes(clean) ||
+            k.intent.toLowerCase().includes(clean) ||
+            k.responseTemplate.toLowerCase().includes(clean) ||
+            k.category.toLowerCase().includes(clean)
+      )
+      .slice(0, limit);
+    return { atlasHits, bankHits };
   }
 
   // Reset to factory defaults

@@ -20,6 +20,7 @@ import {
   LogOut,
   Plus,
   Gamepad2,
+  Brain,
 } from 'lucide-react';
 
 export interface WorkspaceTabItem {
@@ -55,6 +56,7 @@ const RAIL_SECTIONS: {
 }[] = [
   { id: 'console', label: 'AI Chat Console', shortLabel: 'Chat', icon: Terminal, accent: 'text-cyan-400' },
   { id: 'game', label: 'AI Game & Coins', shortLabel: 'Game', icon: Gamepad2, accent: 'text-amber-400' },
+  { id: 'knowledge', label: 'Knowledge Vault', shortLabel: 'Knowledge', icon: Brain, accent: 'text-emerald-400' },
   { id: 'video', label: 'AI Video Editor', shortLabel: 'Video', icon: Clapperboard, accent: 'text-violet-400' },
   { id: 'studio', label: 'Creator & Biz', shortLabel: 'Studio', icon: Sparkles, accent: 'text-emerald-400' },
   { id: 'family', label: 'Family & Sub-AI', shortLabel: 'Family', icon: Users, accent: 'text-sky-400' },

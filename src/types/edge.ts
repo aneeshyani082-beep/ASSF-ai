@@ -224,17 +224,44 @@ export type VideoFxType =
   | 'flash-beat'
   | 'light-leak'
   | 'shake-impact'
-  | 'blur-glow';
+  | 'blur-glow'
+  | 'film-burn'
+  | 'kaleidoscope'
+  | 'halftone-pop'
+  | 'letterbox-pulse';
 export type VideoTextAnimation = 'fade-up' | 'typewriter' | 'pop-bounce' | 'glitch-flicker' | 'karaoke';
 export type VideoCaptionPosition = 'bottom' | 'center' | 'top-banner' | 'neon-box';
 export type VideoStickerBadge = 'none' | 'LIVE' | 'SUBSCRIBE' | '2026' | 'NEW' | 'PRO' | 'VIRAL';
+export type VideoSceneSfx =
+  | 'none'
+  | 'whoosh'
+  | 'impact-boom'
+  | 'glitch-zap'
+  | 'cyber-riser'
+  | 'cinema-hit'
+  | 'sparkle-chime';
+export type VideoFontStyle = 'modern-sans' | 'editorial-serif' | 'cyber-mono' | 'impact-bold';
 export type OpenArtStylePack =
   | 'photoreal-cinema'
+  | 'cartoon-2d'
   | 'anime-ghibli'
   | 'cyberpunk-3d'
   | 'pixar-3d'
   | 'watercolor-ink'
-  | 'pixel-synth';
+  | 'pixel-synth'
+  | 'noir-graphic'
+  | 'oil-impasto'
+  | 'hologram-hud';
+
+export type VideoGenerationType =
+  | 'cinematic-live'
+  | 'cartoon-2d'
+  | 'anime-studio'
+  | 'pixar-3d'
+  | 'cyberpunk-3d'
+  | 'viral-reel'
+  | 'product-showcase'
+  | 'watercolor-story';
 
 export interface VideoColorSettings {
   brightness: number; // 70 - 130 (default 100)
@@ -259,6 +286,13 @@ export interface VideoScene {
   cameraMotion?: VideoCameraMotion;
   motionIntensity?: number; // 0.3 - 2.0 (default 1.0)
   parallaxDepth?: number; // 0.4 - 2.0 (default 1.1)
+  clipScale?: number; // 0.8 - 1.6 (default 1.0)
+  panX?: number; // -40 - 40 percent (default 0)
+  panY?: number; // -40 - 40 percent (default 0)
+  flipHorizontal?: boolean;
+  sceneSfx?: VideoSceneSfx;
+  fontStyle?: VideoFontStyle;
+  headlineColor?: string;
   animatedSubject?: VideoActorType;
   actorSvg?: string; // Custom transparent SVG foreground subject animated smoothly on 60fps canvas
   weatherFx?: VideoWeatherType;
@@ -279,6 +313,16 @@ export interface VideoScene {
   environmentHint?: string;
 }
 
+export type VideoRealismLens = 'imax-65mm' | 'drone-4k' | 'macro-product' | 'wildlife-tele' | 'scifi-unreal';
+
+export interface VisionSearchShotCard {
+  id: string;
+  title: string;
+  lensLabel: string;
+  tags: string[];
+  scene: VideoScene;
+}
+
 export interface BuiltVideoProject {
   title: string;
   aspectRatio?: VideoAspectRatio;
@@ -286,8 +330,12 @@ export interface BuiltVideoProject {
   colorGrade?: VideoColorGrade;
   hudMode?: VideoHudMode;
   artStyle?: OpenArtStylePack;
+  generationType?: VideoGenerationType;
+  realismBoost?: boolean;
+  realismLens?: VideoRealismLens;
   styleLock?: boolean;
   autoBeatSync?: boolean;
+  showAudioBars?: boolean;
   colorSettings?: VideoColorSettings;
   musicVolume?: number; // 0 - 1 (default 0.7)
   customMusicUrl?: string;

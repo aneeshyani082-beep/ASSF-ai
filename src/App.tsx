@@ -42,6 +42,7 @@ import { ChipPinoutSimulator } from './components/ChipPinoutSimulator';
 import { AutoOtaPipeline } from './components/AutoOtaPipeline';
 import { FirmwareExporter } from './components/FirmwareExporter';
 import { PillowfortGameArena } from './components/PillowfortGameArena';
+import { KnowledgeVaultStudio } from './components/KnowledgeVaultStudio';
 import {
   subscribeAuthState,
   signInWithGmail,
@@ -60,8 +61,12 @@ import {
   ONLINE_CHAT_COIN_COST,
   CHEAT_CODE_COIN_COST,
   MAX_ONLINE_CHATS_LIMIT,
+  MAX_EDIT_PASS_LIMIT,
+  JUNIOR_PASS_GRANT_AMOUNT,
+  COIN_PASS_RENEW_COST,
   clampCoins,
   clampOnlineChatCount,
+  clampEditPasses,
   GAME_BOOSTERS,
   loadPillowfortGameState,
   savePillowfortGameState,
@@ -190,6 +195,7 @@ export default function App() {
   const [queuedConsolePrompt, setQueuedConsolePrompt] = useState<string | null>(null);
   const [incomingBuilderApp, setIncomingBuilderApp] = useState<BuiltAppPreview | null>(null);
   const [incomingVideoProject, setIncomingVideoProject] = useState<BuiltVideoProject | null>(null);
+  const [incomingVideoPrompt, setIncomingVideoPrompt] = useState<string | null>(null);
   const [incomingStudioTask, setIncomingStudioTask] = useState<{ tab: StudioTab; prompt: string } | null>(null);
 
   // Left Workspace Icon Rail + Multi-Tab / New Project State
@@ -323,6 +329,114 @@ export default function App() {
     setGameEntryNotice(`Challenge complete! 15/15 Online AI Chats renewed.`);
   }, []);
 
+  const handleGrantEditPass = useCallback(
+    (
+      kind: 'image' | 'video' | 'both',
+      amount = JUNIOR_PASS_GRANT_AMOUNT,
+      sourceLabel = 'Junior ASSF Pass'
+    ): { imageEditPasses: number; videoEditPasses: number; addedImage: number; addedVideo: number } => {
+      const current = gameStateRef.current;
+      const addedImage =
+        kind === 'image' || kind === 'both'
+          ? Math.min(Math.max(1, Math.round(amount)), Math.max(0, MAX_EDIT_PASS_LIMIT - current.imageEditPasses))
+          : 0;
+      const addedVideo =
+        kind === 'video' || kind === 'both'
+          ? Math.min(Math.max(1, Math.round(amount)), Math.max(0, MAX_EDIT_PASS_LIMIT - current.videoEditPasses))
+          : 0;
+      const nextImg = clampEditPasses(current.imageEditPasses + addedImage);
+      const nextVid = clampEditPasses(current.videoEditPasses + addedVideo);
+      const nextState: PillowfortGameState = {
+        ...current,
+        imageEditPasses: nextImg,
+        videoEditPasses: nextVid,
+        history: [
+          {
+            id: `pass-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            label: `${sourceLabel} (+${addedImage} Img / +${addedVideo} Vid Pass)`,
+            delta: 0,
+            timestamp: new Date().toLocaleTimeString(),
+          },
+          ...current.history.slice(0, 19),
+        ],
+      };
+      gameStateRef.current = nextState;
+      setGameState(nextState);
+      setGameEntryNotice(
+        `${sourceLabel}: Image Pass ${nextImg}/${MAX_EDIT_PASS_LIMIT} · Video Pass ${nextVid}/${MAX_EDIT_PASS_LIMIT}`
+      );
+      return {
+        imageEditPasses: nextImg,
+        videoEditPasses: nextVid,
+        addedImage,
+        addedVideo,
+      };
+    },
+    []
+  );
+
+  const handleConsumeEditPass = useCallback(
+    (kind: 'image' | 'video', actionLabel = 'Studio Edit'): boolean => {
+      const current = gameStateRef.current;
+      const available = kind === 'image' ? current.imageEditPasses : current.videoEditPasses;
+      if (available <= 0) return false;
+      const nextImg = kind === 'image' ? clampEditPasses(current.imageEditPasses - 1) : current.imageEditPasses;
+      const nextVid = kind === 'video' ? clampEditPasses(current.videoEditPasses - 1) : current.videoEditPasses;
+      const nextState: PillowfortGameState = {
+        ...current,
+        imageEditPasses: nextImg,
+        videoEditPasses: nextVid,
+        history: [
+          {
+            id: `usepass-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            label: `${kind === 'image' ? 'Image' : 'Video'} Pass used: ${actionLabel}`,
+            delta: 0,
+            timestamp: new Date().toLocaleTimeString(),
+          },
+          ...current.history.slice(0, 19),
+        ],
+      };
+      gameStateRef.current = nextState;
+      setGameState(nextState);
+      return true;
+    },
+    []
+  );
+
+  const handleRenewPassWithCoins = useCallback(
+    (kind: 'image' | 'video' | 'both'): boolean => {
+      const current = gameStateRef.current;
+      if (current.coins < COIN_PASS_RENEW_COST) return false;
+      const nextImg =
+        kind === 'image' || kind === 'both'
+          ? clampEditPasses(current.imageEditPasses + JUNIOR_PASS_GRANT_AMOUNT)
+          : current.imageEditPasses;
+      const nextVid =
+        kind === 'video' || kind === 'both'
+          ? clampEditPasses(current.videoEditPasses + JUNIOR_PASS_GRANT_AMOUNT)
+          : current.videoEditPasses;
+      const nextState: PillowfortGameState = {
+        ...current,
+        coins: clampCoins(current.coins - COIN_PASS_RENEW_COST),
+        imageEditPasses: nextImg,
+        videoEditPasses: nextVid,
+        history: [
+          {
+            id: `buypass-${Date.now()}`,
+            label: `Renewed ${kind === 'both' ? 'Image + Video' : kind === 'image' ? 'Image' : 'Video'} Edit Pass (+${JUNIOR_PASS_GRANT_AMOUNT})`,
+            delta: -COIN_PASS_RENEW_COST,
+            timestamp: new Date().toLocaleTimeString(),
+          },
+          ...current.history.slice(0, 19),
+        ],
+      };
+      gameStateRef.current = nextState;
+      setGameState(nextState);
+      return true;
+    },
+    []
+  );
+
   const handleEarnArcadeCoins = useCallback(
     (
       earnedCoins: number,
@@ -333,19 +447,26 @@ export default function App() {
       const roomLeft = Math.max(0, MAX_COIN_LIMIT - current.coins);
       const addedCoins = Math.min(Math.max(0, Math.round(earnedCoins)), roomLeft);
       const nextCoins = clampCoins(current.coins + addedCoins);
+      const nextImgPasses = clampEditPasses(current.imageEditPasses + 1);
+      const nextVidPasses = clampEditPasses(current.videoEditPasses + 1);
       const nextXp = current.xp + Math.max(0, Math.round(earnedXp));
       const nextLevel = Math.max(1, Math.floor(nextXp / 250) + 1);
       const nextState: PillowfortGameState = {
         ...current,
         coins: nextCoins,
         onlineChatCount: 0,
+        imageEditPasses: nextImgPasses,
+        videoEditPasses: nextVidPasses,
         xp: nextXp,
         level: nextLevel,
         streak: addedCoins > 0 ? current.streak + 1 : current.streak,
         history: [
           {
             id: `arcade-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            label: addedCoins > 0 ? `${sourceLabel} · 15 Chats Renewed` : `${sourceLabel} (150 Cap · 15 Chats Renewed)`,
+            label:
+              addedCoins > 0
+                ? `${sourceLabel} · +1 Img/Vid Pass & 15 Chats`
+                : `${sourceLabel} (150 Cap · +1 Img/Vid Pass)`,
             delta: addedCoins,
             timestamp: new Date().toLocaleTimeString(),
           },
@@ -356,11 +477,11 @@ export default function App() {
       setGameState(nextState);
       if (addedCoins > 0) {
         setGameEntryNotice(
-          `+${addedCoins} Coins (${nextCoins}/${MAX_COIN_LIMIT} Coins) · ${MAX_ONLINE_CHATS_LIMIT}/${MAX_ONLINE_CHATS_LIMIT} Online Chats renewed!`
+          `+${addedCoins} Coins (${nextCoins}/${MAX_COIN_LIMIT}) · +1 Image & Video Pass (${nextImgPasses}/${nextVidPasses}) · 15 Chats renewed!`
         );
       } else {
         setGameEntryNotice(
-          `Coin cap full (${MAX_COIN_LIMIT}/${MAX_COIN_LIMIT}) · ${MAX_ONLINE_CHATS_LIMIT}/${MAX_ONLINE_CHATS_LIMIT} Online Chats renewed!`
+          `Coin cap full (${MAX_COIN_LIMIT}) · +1 Image & Video Pass (${nextImgPasses}/${nextVidPasses}) · 15 Chats renewed!`
         );
       }
       return { addedCoins, totalCoins: nextCoins, capped: roomLeft === 0 };
@@ -1035,6 +1156,7 @@ export default function App() {
   const mobileTabs: { id: MainTab; label: string }[] = [
     { id: 'console', label: 'AI Console' },
     { id: 'game', label: 'AI Game' },
+    { id: 'knowledge', label: 'Knowledge' },
     { id: 'video', label: 'Video Editor' },
     { id: 'studio', label: 'Creator & Biz' },
     { id: 'family', label: 'Family' },
@@ -1329,6 +1451,8 @@ export default function App() {
                   gameState={gameState}
                   onAwardSolveCoins={handleAwardSolveCoins}
                   onQuickBuyBooster={handleBuyBooster}
+                  onConsumeEditPass={handleConsumeEditPass}
+                  onRenewPassWithCoins={handleRenewPassWithCoins}
                   onOpenGameTab={() => setActiveTab('game')}
                   onConnectOnline={() => setIsAirGapped(false)}
                 />
@@ -1340,6 +1464,8 @@ export default function App() {
                   entryNotice={gameEntryNotice}
                   onClearEntryNotice={() => setGameEntryNotice(null)}
                   onEarnArcadeCoins={handleEarnArcadeCoins}
+                  onIssueEditPass={handleGrantEditPass}
+                  onRenewPassWithCoins={handleRenewPassWithCoins}
                   onBuyBooster={handleBuyBooster}
                   onCompleteQuest={handleCompleteQuest}
                   onToggleBoostersArmed={(armed) =>
@@ -1349,6 +1475,25 @@ export default function App() {
                     openPromptInConsole(promptText);
                   }}
                   onOpenAiConsole={() => setActiveTab('console')}
+                  onOpenVideoEditor={() => setActiveTab('video')}
+                />
+              )}
+
+              {activeTab === 'knowledge' && (
+                <KnowledgeVaultStudio
+                  knowledge={knowledge}
+                  isAirGapped={isAirGapped}
+                  currentVersion={currentVersion}
+                  onAddKnowledge={handleAddKnowledge}
+                  onRemoveKnowledge={(id) => {
+                    engine.removeKnowledgeItem(id);
+                    setKnowledgeVersion((v) => v + 1);
+                  }}
+                  onAskInConsole={openPromptInConsole}
+                  onCreateExplainerVideo={(promptText) => {
+                    setIncomingVideoPrompt(promptText);
+                    setActiveTab('video');
+                  }}
                 />
               )}
 
@@ -1358,7 +1503,15 @@ export default function App() {
                   isAirGapped={isAirGapped}
                   incomingVideo={incomingVideoProject}
                   onClearIncomingVideo={() => setIncomingVideoProject(null)}
+                  initialPrompt={incomingVideoPrompt}
+                  onClearInitialPrompt={() => setIncomingVideoPrompt(null)}
                   onLogActivity={(summary, cat) => logFamilyActivity(summary, cat)}
+                  imageEditPasses={gameState.imageEditPasses}
+                  videoEditPasses={gameState.videoEditPasses}
+                  userCoins={gameState.coins}
+                  onConsumeEditPass={handleConsumeEditPass}
+                  onRenewPassWithCoins={handleRenewPassWithCoins}
+                  onOpenJuniorForPass={() => setActiveTab('game')}
                 />
               )}
 

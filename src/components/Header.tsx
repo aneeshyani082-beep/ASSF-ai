@@ -14,6 +14,7 @@ import {
 export type MainTab =
   | 'console'
   | 'game'
+  | 'knowledge'
   | 'video'
   | 'studio'
   | 'family'
@@ -66,6 +67,7 @@ export const Header: React.FC<HeaderProps> = ({
   const navItems: { id: MainTab; label: string }[] = [
     { id: 'console', label: 'AI Console' },
     { id: 'game', label: 'AI Game' },
+    { id: 'knowledge', label: 'Knowledge' },
     { id: 'video', label: 'Video Editor' },
     { id: 'studio', label: 'Creator & Biz' },
     { id: 'family', label: 'Family' },
@@ -106,7 +108,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Zone 2: Single-line Nav Links */}
-        <nav className="hidden xl:flex items-center gap-5 text-sm font-medium text-slate-400">
+        <nav className="hidden xl:flex items-center gap-3.5 2xl:gap-5 text-sm font-medium text-slate-400">
           {navItems.map((item) => (
             <button
               key={item.id}

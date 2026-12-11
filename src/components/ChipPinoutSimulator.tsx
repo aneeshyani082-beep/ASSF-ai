@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ChipSpec, CHIP_PRESETS, GpioPin, PartitionSlot } from '../types/edge';
 import { Cpu, Zap, Activity, HardDrive, Shield, CheckCircle2, Sliders } from 'lucide-react';
 import { sound } from '../services/soundEffects';
+import mcuReferenceImg from '../assets/images/edge_ai_microcontroller_chip_1794327833735.jpg';
 
 interface ChipPinoutSimulatorProps {
   selectedChip: ChipSpec;
@@ -262,7 +263,7 @@ export const ChipPinoutSimulator: React.FC<ChipPinoutSimulatorProps> = ({
           <div className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden">
             <div className="relative h-44 w-full bg-slate-950">
               <img
-                src="/src/assets/images/edge_ai_microcontroller_chip_1794327833735.jpg"
+                src={mcuReferenceImg}
                 alt="ASSF Neural Silicon Chip on PCB"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"

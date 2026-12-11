@@ -18,8 +18,15 @@ import {
   Volume2,
   VolumeX,
   Zap,
+  Film,
+  Image as ImageIcon,
+  Ticket,
 } from 'lucide-react';
-import { MAX_COIN_LIMIT } from '../utils/pillowfortGame';
+import {
+  JUNIOR_PASS_GRANT_AMOUNT,
+  MAX_COIN_LIMIT,
+  MAX_EDIT_PASS_LIMIT,
+} from '../utils/pillowfortGame';
 import { SUPPORTED_LANGUAGES } from '../types/edge';
 import {
   detectLanguageFromText,
@@ -42,11 +49,19 @@ export type JuniorExpression =
 
 interface JuniorAssfCompanionProps {
   currentCoins: number;
+  imageEditPasses?: number;
+  videoEditPasses?: number;
   onEarnCompanionCoins: (
     coins: number,
     xp: number,
     sourceLabel: string
   ) => { addedCoins: number; totalCoins: number; capped: boolean };
+  onIssueJuniorPass?: (
+    kind: 'image' | 'video' | 'both',
+    amount?: number,
+    sourceLabel?: string
+  ) => { imageEditPasses: number; videoEditPasses: number; addedImage: number; addedVideo: number };
+  onOpenVideoEditor?: () => void;
 }
 
 interface ChatTurn {
@@ -175,7 +190,11 @@ function detectQuestionExpression(
 
 export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
   currentCoins,
+  imageEditPasses = 0,
+  videoEditPasses = 0,
   onEarnCompanionCoins,
+  onIssueJuniorPass,
+  onOpenVideoEditor,
 }) => {
   const [expression, setExpression] = useState<JuniorExpression>('happy');
   const [happiness, setHappiness] = useState<number>(85);
@@ -615,11 +634,15 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
       ctx.arc(cx, cy, 125, 0, Math.PI * 2);
       ctx.fill();
 
-      // Draw Junior ASSF Sprite + Smooth Head Spin Transform when shaken
+      // Draw Junior ASSF Sprite + Smooth Head Spin Transform + Gentle Sad/Sleep Droop
       ctx.save();
       ctx.translate(cx, cy);
       if (anim.headSpinAngle !== 0) {
         ctx.rotate(anim.headSpinAngle);
+      } else if (mood === 'sleeping') {
+        ctx.rotate(Math.sin(now * 0.002) * 0.045 + 0.045);
+      } else if (mood === 'sad') {
+        ctx.rotate(Math.sin(now * 0.0024) * 0.03 - 0.035);
       }
       ctx.scale(anim.squashX, anim.squashY);
       ctx.imageSmoothingEnabled = false;
@@ -655,53 +678,141 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
         } else if (mood === 'glitch') {
           ctx.filter = 'hue-rotate(115deg) saturate(2.1) contrast(1.25)';
         } else if (mood === 'sleeping') {
-          ctx.filter = 'brightness(0.75) saturate(0.7)';
+          ctx.filter = 'brightness(0.84) saturate(0.8)';
         } else if (mood === 'sad') {
-          ctx.filter = 'hue-rotate(15deg) saturate(0.75) brightness(0.9)';
+          ctx.filter = 'hue-rotate(14deg) saturate(0.82) brightness(0.92)';
         }
         ctx.drawImage(imgs.happyBase, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
         ctx.filter = 'none';
       }
 
-      // Expression overlays so Sleeping, Glitch, Innocent, Angry, Sad, and Shake-Spin look crisp!
+      // Exact Junior ASSF Rounded Visor Screen Path helper (aligned to 512->176 assf_bot_cf94cef4.png visor)
+      const clipExactVisorScreen = (
+        fillStart: string,
+        fillEnd: string,
+        borderTint?: string
+      ) => {
+        const vx = -25.5;
+        const vy = -0.5;
+        const vw = 51;
+        const vh = 31;
+        const vr = 5.5;
+        ctx.beginPath();
+        ctx.moveTo(vx + vr, vy);
+        ctx.lineTo(vx + vw - vr, vy);
+        ctx.quadraticCurveTo(vx + vw, vy, vx + vw, vy + vr);
+        ctx.lineTo(vx + vw, vy + vh - vr);
+        ctx.quadraticCurveTo(vx + vw, vy + vh, vx + vw - vr, vy + vh);
+        ctx.lineTo(vx + vr, vy + vh);
+        ctx.quadraticCurveTo(vx, vy + vh, vx, vy + vh - vr);
+        ctx.lineTo(vx, vy + vr);
+        ctx.quadraticCurveTo(vx, vy, vx + vr, vy);
+        ctx.closePath();
+
+        const vGrad = ctx.createRadialGradient(0, 14, 3, 0, 15, 32);
+        vGrad.addColorStop(0, fillStart);
+        vGrad.addColorStop(1, fillEnd);
+        ctx.fillStyle = vGrad;
+        ctx.fill();
+
+        if (borderTint) {
+          ctx.strokeStyle = borderTint;
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+        }
+        ctx.clip();
+
+        // Crisp subtle pixel CRT scanlines inside the visor glass
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+        for (let sy = 1; sy < 30; sy += 3) {
+          ctx.fillRect(vx, vy + sy, vw, 1);
+        }
+      };
+
+      // Exact face expression visor rendering for Sleeping, Sad, Glitch, Innocent, and Angry
       if (mood === 'sleeping') {
-        // Dark visor mask + peaceful closed-eye sleeping arcs
-        ctx.fillStyle = '#071426';
-        ctx.fillRect(-30, -14, 60, 32);
-        ctx.strokeStyle = '#93c5fd';
-        ctx.lineWidth = 3.5;
+        ctx.save();
+        clipExactVisorScreen('#06293d', '#02101a', 'rgba(56, 189, 248, 0.35)');
+        const sleepPulse = 0.78 + 0.22 * Math.sin(now * 0.0028);
+        const breathExpand = 0.65 * Math.sin(now * 0.0028);
+
+        // Dim pixel reflection glint top-left
+        ctx.fillStyle = 'rgba(125, 211, 252, 0.28)';
+        ctx.fillRect(-20, 2.5, 8, 2);
+        ctx.fillRect(-21, 4.5, 3, 2);
+
+        // Tiny standby indicator dot top-right
+        ctx.fillStyle = `rgba(147, 197, 253, ${(0.45 + 0.45 * Math.sin(now * 0.004)).toFixed(2)})`;
+        ctx.fillRect(18, 3, 2.5, 2.5);
+
+        // Soft sleepy rosy-lavender cheek pixels
+        ctx.fillStyle = 'rgba(167, 139, 250, 0.34)';
+        ctx.fillRect(-21, 16.5, 5.5, 3);
+        ctx.fillRect(15.5, 16.5, 5.5, 3);
+
+        // Exact glowing cyan closed sleeping LED eye curves (︶  ︶)
+        ctx.shadowColor = '#22d3ee';
+        ctx.shadowBlur = 7 * sleepPulse;
+        ctx.strokeStyle = `rgba(34, 211, 238, ${sleepPulse.toFixed(2)})`;
+        ctx.lineWidth = 3.2;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.arc(-14, -1, 7, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.arc(-11.5, 10.5, 6.2, 0.14 * Math.PI, 0.86 * Math.PI);
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(14, -1, 7, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.arc(11.5, 10.5, 6.2, 0.14 * Math.PI, 0.86 * Math.PI);
         ctx.stroke();
-        // Tiny peaceful smile
-        ctx.beginPath();
-        ctx.arc(0, 10, 5, 0.1 * Math.PI, 0.9 * Math.PI);
-        ctx.stroke();
-      } else if (mood === 'glitch') {
-        // Digital glitch face visor bars + mismatched X/@ eyes + jagged scanlines
-        ctx.fillStyle = 'rgba(236, 72, 153, 0.42)';
-        ctx.fillRect(-32, -8 + Math.sin(now * 0.05) * 4, 64, 6);
-        ctx.fillStyle = 'rgba(34, 211, 238, 0.48)';
-        ctx.fillRect(-26, 6 + Math.cos(now * 0.06) * 4, 52, 5);
 
-        ctx.strokeStyle = '#f43f5e';
-        ctx.lineWidth = 4;
+        // Crisp lower-lid bright LED pixel highlights
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#bae6fd';
+        ctx.fillRect(-13.5, 15.2, 4, 1.5);
+        ctx.fillRect(9.5, 15.2, 4, 1.5);
+
+        // Peaceful tiny breathing sleep mouth (small glowing pixel 'o' breathing gently)
+        ctx.shadowColor = '#38bdf8';
+        ctx.shadowBlur = 5;
+        ctx.strokeStyle = '#67e8f9';
+        ctx.lineWidth = 2.3;
         ctx.beginPath();
-        // Left Glitch X eye
-        ctx.moveTo(-20, -10);
-        ctx.lineTo(-9, 1);
-        ctx.moveTo(-9, -10);
-        ctx.lineTo(-20, 1);
-        // Right Spiral/Glitch eye
+        ctx.ellipse(0, 23, 3.1 + breathExpand * 0.7, 2.2 + breathExpand * 0.8, 0, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.restore();
+      } else if (mood === 'glitch') {
+        ctx.save();
+        clipExactVisorScreen('#1a072b', '#0b0314', 'rgba(236, 72, 153, 0.5)');
+
+        ctx.fillStyle = 'rgba(236, 72, 153, 0.45)';
+        ctx.fillRect(-26, 7 + Math.sin(now * 0.05) * 3, 52, 4.5);
+        ctx.fillStyle = 'rgba(34, 211, 238, 0.5)';
+        ctx.fillRect(-22, 18 + Math.cos(now * 0.06) * 3, 44, 4);
+
+        ctx.strokeStyle = '#fb7185';
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-17, 6);
+        ctx.lineTo(-7, 15);
+        ctx.moveTo(-7, 6);
+        ctx.lineTo(-17, 15);
+        ctx.stroke();
+
         ctx.strokeStyle = '#22d3ee';
         ctx.beginPath();
-        ctx.arc(14, -4, 6, 0, Math.PI * 2);
+        ctx.arc(12, 10.5, 5.5, 0, Math.PI * 2);
         ctx.stroke();
+
+        // Glitch zigzag mouth
+        ctx.strokeStyle = '#f43f5e';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(-12, 23);
+        ctx.lineTo(-6, 20.5);
+        ctx.lineTo(0, 24.5);
+        ctx.lineTo(6, 20.5);
+        ctx.lineTo(12, 23.5);
+        ctx.stroke();
+        ctx.restore();
 
         // Orbiting pixel Glitch hazard sprite
         if (imgs.glitch && imgs.glitch.complete) {
@@ -713,46 +824,123 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
         ctx.strokeStyle = '#fde047';
         ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.ellipse(0, -64 + Math.sin(anim.haloSpin) * 2, 26, 7, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, -48 + Math.sin(anim.haloSpin) * 2, 24, 6.5, 0, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.fillStyle = 'rgba(244, 114, 182, 0.55)';
+        ctx.fillStyle = 'rgba(244, 114, 182, 0.52)';
         ctx.beginPath();
-        ctx.arc(-28, 4, 7, 0, Math.PI * 2);
-        ctx.arc(28, 4, 7, 0, Math.PI * 2);
+        ctx.arc(-20, 17, 4.5, 0, Math.PI * 2);
+        ctx.arc(20, 17, 4.5, 0, Math.PI * 2);
         ctx.fill();
       } else if (mood === 'sad') {
-        ctx.fillStyle = '#071a30';
-        ctx.fillRect(-20, 6, 40, 16);
+        ctx.save();
+        clipExactVisorScreen('#083550', '#041726', 'rgba(96, 165, 250, 0.45)');
 
-        ctx.strokeStyle = '#60a5fa';
-        ctx.lineWidth = 4;
+        // Worried diagonal pixel eyebrows matching happyBase cyan glow
+        ctx.shadowColor = '#38bdf8';
+        ctx.shadowBlur = 6;
+        ctx.strokeStyle = '#7dd3fc';
+        ctx.lineWidth = 2.8;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(-25, -7);
-        ctx.lineTo(-9, -15);
-        ctx.moveTo(25, -7);
-        ctx.lineTo(9, -15);
-        ctx.moveTo(-13, 18);
-        ctx.quadraticCurveTo(0, 7, 13, 18);
+        ctx.moveTo(-18.5, 7.2);
+        ctx.lineTo(-7.5, 3.2);
+        ctx.moveTo(18.5, 7.2);
+        ctx.lineTo(7.5, 3.2);
         ctx.stroke();
 
-        const tearDropOffset = (now * 0.03) % 16;
-        ctx.fillStyle = '#38bdf8';
+        // Exact glowing pixel-art puppy-sad LED eyes centered in eye slots (-11.5, 12.2) and (11.5, 12.2)
+        const drawSadEye = (ex: number, ey: number, isLeft: boolean) => {
+          ctx.fillStyle = '#14f1ff';
+          ctx.beginPath();
+          ctx.roundRect(ex - 5, ey - 4.2, 10, 8.2, 3);
+          ctx.fill();
+
+          // Dark upper-outer eyelid slant to create sorrowful puppy-eye angle
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = '#06263b';
+          ctx.beginPath();
+          if (isLeft) {
+            ctx.moveTo(ex - 6, ey - 5);
+            ctx.lineTo(ex + 2, ey - 5);
+            ctx.lineTo(ex - 6, ey - 0.5);
+          } else {
+            ctx.moveTo(ex + 6, ey - 5);
+            ctx.lineTo(ex - 2, ey - 5);
+            ctx.lineTo(ex + 6, ey - 0.5);
+          }
+          ctx.closePath();
+          ctx.fill();
+
+          // Big shiny pixel catchlight & watery lower highlight
+          ctx.fillStyle = '#e0f7ff';
+          ctx.fillRect(ex - 1.5, ey - 2.2, 3, 3);
+          ctx.fillStyle = '#bae6fd';
+          ctx.fillRect(ex + (isLeft ? 1.5 : -3.5), ey + 1.4, 2, 1.6);
+        };
+        drawSadEye(-11.5, 12.2, true);
+        drawSadEye(11.5, 12.2, false);
+
+        // Pooling cyan teardrops welling under both eyes + rolling tear inside visor
+        const tearCycleA = (now * 0.016) % 10;
+        const tearCycleB = ((now * 0.016) + 5) % 10;
+        ctx.shadowColor = '#38bdf8';
+        ctx.shadowBlur = 5;
+        ctx.fillStyle = '#7dd3fc';
+        // Pooling tear rim
+        ctx.fillRect(-15, 16, 6.5, 2.2);
+        ctx.fillRect(8.5, 16, 6.5, 2.2);
+        // Sliding teardrop beads
         ctx.beginPath();
-        ctx.arc(-22, 6 + tearDropOffset, 3.5, 0, Math.PI * 2);
-        ctx.arc(22, 10 + ((tearDropOffset + 7) % 16), 3.1, 0, Math.PI * 2);
+        ctx.arc(-13.5, 17.5 + tearCycleA, 2.1, 0, Math.PI * 2);
+        ctx.arc(13.5, 17.5 + tearCycleB, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Quivering glowing cyan sad frown (︵) centered in mouth slot (0, 24.5)
+        const quiver = Math.sin(now * 0.018) * 0.55;
+        ctx.strokeStyle = '#22d3ee';
+        ctx.lineWidth = 3.1;
+        ctx.beginPath();
+        ctx.moveTo(-9, 25.5 + quiver);
+        ctx.quadraticCurveTo(0, 19.5 - quiver, 9, 25.5 + quiver);
+        ctx.stroke();
+        ctx.restore();
+
+        // Subtle falling teardrop outside visor onto cheek bezel
+        const outerDrop = (now * 0.025) % 14;
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.beginPath();
+        ctx.arc(-15, 29 + outerDrop, 2.1, 0, Math.PI * 2);
         ctx.fill();
       } else if (mood === 'angry') {
+        ctx.save();
+        clipExactVisorScreen('#2d0814', '#160309', 'rgba(244, 63, 94, 0.5)');
+
+        ctx.shadowColor = '#ff2e63';
+        ctx.shadowBlur = 6;
         ctx.strokeStyle = '#ff2e63';
-        ctx.lineWidth = 5;
+        ctx.lineWidth = 3.6;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(-26, -15);
-        ctx.lineTo(-7, -6);
-        ctx.moveTo(26, -15);
-        ctx.lineTo(7, -6);
+        ctx.moveTo(-19, 5.5);
+        ctx.lineTo(-6, 10.5);
+        ctx.moveTo(19, 5.5);
+        ctx.lineTo(6, 10.5);
         ctx.stroke();
+
+        // Narrow fiery eyes
+        ctx.fillStyle = '#fb7185';
+        ctx.fillRect(-16, 11.5, 8, 5);
+        ctx.fillRect(8, 11.5, 8, 5);
+
+        // Grimace frown
+        ctx.strokeStyle = '#fda4af';
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(-10, 24);
+        ctx.quadraticCurveTo(0, 20, 10, 24);
+        ctx.stroke();
+        ctx.restore();
 
         if (imgs.glitch && imgs.glitch.complete) {
           const gx = Math.cos(now * 0.005) * 95;
@@ -1077,6 +1265,43 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
       }
       if (isThinkingReply) return;
 
+      const lowerMsg = trimmed.toLowerCase();
+      const wantsPassGrant =
+        /\b(pass|ticket|unlock|renew|permission)\b/i.test(lowerMsg) &&
+        /\b(image|photo|picture|video|edit|editing|studio|clip)\b/i.test(lowerMsg);
+
+      if (wantsPassGrant && onIssueJuniorPass) {
+        const passKind: 'image' | 'video' | 'both' =
+          /\b(image|photo|picture)\b/i.test(lowerMsg) && !/\b(video|clip)\b/i.test(lowerMsg)
+            ? 'image'
+            : /\b(video|clip)\b/i.test(lowerMsg) && !/\b(image|photo|picture)\b/i.test(lowerMsg)
+            ? 'video'
+            : 'both';
+        const resPass = onIssueJuniorPass(passKind, JUNIOR_PASS_GRANT_AMOUNT, 'Junior ASSF Pass Grant');
+        const userTurn: ChatTurn = { id: `u-${Date.now()}`, role: 'user', text: trimmed };
+        const grantLine =
+          passKind === 'image'
+            ? `Stamped! Junior ASSF just gave you +${JUNIOR_PASS_GRANT_AMOUNT} Image Edit Passes (${resPass.imageEditPasses}/${MAX_EDIT_PASS_LIMIT} ready). Enjoy editing photos!`
+            : passKind === 'video'
+            ? `Stamped! Junior ASSF just gave you +${JUNIOR_PASS_GRANT_AMOUNT} Video Edit Passes (${resPass.videoEditPasses}/${MAX_EDIT_PASS_LIMIT} ready). Enjoy editing videos!`
+            : `Stamped! Junior ASSF just gave you +${JUNIOR_PASS_GRANT_AMOUNT} Image Passes (${resPass.imageEditPasses}/${MAX_EDIT_PASS_LIMIT}) and +${JUNIOR_PASS_GRANT_AMOUNT} Video Passes (${resPass.videoEditPasses}/${MAX_EDIT_PASS_LIMIT})!`;
+        setChatInput('');
+        setExpression('happy');
+        setHappiness((v) => Math.min(100, v + 8));
+        setAffection((v) => Math.min(100, v + 6));
+        spawnFx(STAGE_W * 0.5, STAGE_H * 0.36, 'text', 1, 'PASS +5!');
+        spawnFx(STAGE_W * 0.5, STAGE_H * 0.42, 'gold', 6);
+        sound.playOtaSuccess();
+        setStatusBubble(grantLine);
+        setMessages((prev) => [
+          ...prev.slice(-10),
+          userTurn,
+          { id: `j-${Date.now() + 1}`, role: 'junior', text: grantLine, expression: 'happy' },
+        ]);
+        speakText(grantLine, 'happy');
+        return;
+      }
+
       const detectedQuestionMood = detectQuestionExpression(trimmed, actionType) || 'thinking';
       const userTurn: ChatTurn = {
         id: `u-${Date.now()}`,
@@ -1194,9 +1419,40 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
       selectedLangCode,
       customLanguageInput,
       onEarnCompanionCoins,
+      onIssueJuniorPass,
       spawnFx,
       speakText,
     ]
+  );
+
+  const handleIssuePassClick = useCallback(
+    (kind: 'image' | 'video' | 'both') => {
+      if (!onIssueJuniorPass) return;
+      const result = onIssueJuniorPass(kind, JUNIOR_PASS_GRANT_AMOUNT, 'Junior ASSF Pass Desk');
+      setExpression('happy');
+      setHappiness((v) => Math.min(100, v + 5));
+      setAffection((v) => Math.min(100, v + 5));
+      animStateRef.current.squashX = 1.12;
+      animStateRef.current.squashY = 0.9;
+      sound.playOtaSuccess();
+      spawnFx(
+        STAGE_W * 0.5,
+        STAGE_H * 0.36,
+        'text',
+        1,
+        kind === 'image' ? 'IMG PASS +5!' : kind === 'video' ? 'VID PASS +5!' : 'ALL PASS +5!'
+      );
+      spawnFx(STAGE_W * 0.5, STAGE_H * 0.44, 'gold', 6);
+      const line =
+        kind === 'image'
+          ? `Here is your Image Edit Pass (+${JUNIOR_PASS_GRANT_AMOUNT})! Balance: ${result.imageEditPasses}/${MAX_EDIT_PASS_LIMIT}.`
+          : kind === 'video'
+          ? `Here is your Video Edit Pass (+${JUNIOR_PASS_GRANT_AMOUNT})! Balance: ${result.videoEditPasses}/${MAX_EDIT_PASS_LIMIT}.`
+          : `All-Access Studio Pass stamped! Image Pass: ${result.imageEditPasses}/${MAX_EDIT_PASS_LIMIT} · Video Pass: ${result.videoEditPasses}/${MAX_EDIT_PASS_LIMIT}!`;
+      setStatusBubble(line);
+      speakText(line, 'happy');
+    },
+    [onIssueJuniorPass, spawnFx, speakText]
   );
 
   const toggleVoiceMic = () => {
@@ -1325,6 +1581,14 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
             <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span>{currentCoins}/{MAX_COIN_LIMIT}</span>
           </span>
+          <span className="text-amber-200 bg-amber-950/60 border border-amber-500/40 px-1.5 py-0.5 rounded flex items-center gap-1">
+            <ImageIcon className="w-3 h-3 text-amber-300 shrink-0" />
+            <span>Img {imageEditPasses}/{MAX_EDIT_PASS_LIMIT}</span>
+          </span>
+          <span className="text-violet-200 bg-violet-950/60 border border-violet-500/40 px-1.5 py-0.5 rounded flex items-center gap-1">
+            <Film className="w-3 h-3 text-violet-300 shrink-0" />
+            <span>Vid {videoEditPasses}/{MAX_EDIT_PASS_LIMIT}</span>
+          </span>
           <button
             type="button"
             onClick={() => {
@@ -1442,6 +1706,7 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           <span className="text-slate-400 mr-0.5">Quick ask:</span>
           {[
+            { q: 'Give me Image & Video Edit Pass!', mode: 'chat' as const },
             { q: 'Tell me about Glitch & how to beat it!', mode: 'chat' as const },
             { q: 'Make me laugh with a joke!', mode: 'laugh' as const },
             { q: 'Give me helpful life advice', mode: 'advice' as const },
@@ -1458,6 +1723,58 @@ export const JuniorAssfCompanion: React.FC<JuniorAssfCompanionProps> = ({
           ))}
         </div>
       </div>
+
+      {/* Junior ASSF Studio Pass Issuer Desk (Image & Video Editing Passes) */}
+      {onIssueJuniorPass && (
+        <div className="px-4 py-2.5 bg-slate-950/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-lime-300 font-semibold">
+            <Ticket className="w-4 h-4 text-lime-400 shrink-0" />
+            <span>Junior ASSF Pass Desk:</span>
+            <span className="font-mono text-[11px] text-amber-300">
+              Image {imageEditPasses}/{MAX_EDIT_PASS_LIMIT}
+            </span>
+            <span aria-hidden="true" className="text-slate-600">·</span>
+            <span className="font-mono text-[11px] text-violet-300">
+              Video {videoEditPasses}/{MAX_EDIT_PASS_LIMIT}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleIssuePassClick('image')}
+              className="px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-200 font-semibold text-[11px] flex items-center gap-1"
+            >
+              <ImageIcon className="w-3 h-3" />
+              <span>Give Image Pass (+{JUNIOR_PASS_GRANT_AMOUNT})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleIssuePassClick('video')}
+              className="px-2.5 py-1 rounded-md bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/60 text-violet-200 font-semibold text-[11px] flex items-center gap-1"
+            >
+              <Film className="w-3 h-3" />
+              <span>Give Video Pass (+{JUNIOR_PASS_GRANT_AMOUNT})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleIssuePassClick('both')}
+              className="px-2.5 py-1 rounded-md bg-lime-400 hover:bg-lime-300 text-slate-950 font-bold text-[11px] flex items-center gap-1"
+            >
+              <Ticket className="w-3 h-3" />
+              <span>Claim Both (+{JUNIOR_PASS_GRANT_AMOUNT}/+{JUNIOR_PASS_GRANT_AMOUNT})</span>
+            </button>
+            {onOpenVideoEditor && (
+              <button
+                type="button"
+                onClick={onOpenVideoEditor}
+                className="px-2.5 py-1 rounded-md bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/60 text-cyan-200 font-semibold text-[11px]"
+              >
+                Open Image &amp; Video Studio
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Interactive Role-Play, Sleep/Wake, Shake Spin, & Expressions */}
       <div className="p-4 space-y-3 bg-slate-900">

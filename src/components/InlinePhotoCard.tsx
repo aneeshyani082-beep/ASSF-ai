@@ -33,11 +33,23 @@ import {
   X,
   Play,
   Pause,
+  Ticket,
 } from 'lucide-react';
+import {
+  COIN_PASS_RENEW_COST,
+  JUNIOR_PASS_GRANT_AMOUNT,
+  MAX_EDIT_PASS_LIMIT,
+} from '../utils/pillowfortGame';
 
 interface InlinePhotoCardProps {
   photo: BuiltPhotoProject;
   onAnimateToVideo?: (video: BuiltVideoProject) => void;
+  imageEditPasses?: number;
+  videoEditPasses?: number;
+  userCoins?: number;
+  onConsumeEditPass?: (kind: 'image' | 'video', actionLabel?: string) => boolean;
+  onRenewPassWithCoins?: (kind: 'image' | 'video' | 'both') => boolean;
+  onOpenJuniorForPass?: () => void;
 }
 
 const LIGHTING_OPTIONS: Array<{ value: PhotoLighting; label: string }> = [
@@ -58,7 +70,16 @@ const GRADE_OPTIONS: Array<{ value: PhotoStyleGrade; label: string }> = [
 
 const ASPECT_OPTIONS: PhotoAspect[] = ['16:9', '4:3', '1:1', '9:16'];
 
-export const InlinePhotoCard: React.FC<InlinePhotoCardProps> = ({ photo, onAnimateToVideo }) => {
+export const InlinePhotoCard: React.FC<InlinePhotoCardProps> = ({
+  photo,
+  onAnimateToVideo,
+  imageEditPasses,
+  videoEditPasses,
+  userCoins = 0,
+  onConsumeEditPass,
+  onRenewPassWithCoins,
+  onOpenJuniorForPass,
+}) => {
   const [aspect, setAspect] = useState<PhotoAspect>(photo.aspectRatio || '16:9');
   const [lighting, setLighting] = useState<PhotoLighting>(photo.lighting || 'golden-hour');
   const [styleGrade, setStyleGrade] = useState<PhotoStyleGrade>(photo.styleGrade || 'cinema-35mm');
@@ -68,6 +89,7 @@ export const InlinePhotoCard: React.FC<InlinePhotoCardProps> = ({ photo, onAnima
   const [isSaving, setIsSaving] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLiveMotion, setIsLiveMotion] = useState(true);
+  const [passAlertKind, setPassAlertKind] = useState<'image' | 'video' | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -230,8 +252,21 @@ export const InlinePhotoCard: React.FC<InlinePhotoCardProps> = ({ photo, onAnima
     }
   };
 
+  const requirePass = (kind: 'image' | 'video', actionLabel: string): boolean => {
+    if (!onConsumeEditPass) return true;
+    const available = kind === 'image' ? imageEditPasses ?? 0 : videoEditPasses ?? 0;
+    if (available <= 0 || !onConsumeEditPass(kind, actionLabel)) {
+      setPassAlertKind(kind);
+      sound.playAlarmTone();
+      return false;
+    }
+    setPassAlertKind(null);
+    return true;
+  };
+
   const handleAnimate = () => {
     if (!onAnimateToVideo) return;
+    if (!requirePass('video', 'Animate Photo → Video')) return;
     sound.playOtaSuccess();
     const videoProject = buildPhotoToVideoProject(effectivePhoto);
     onAnimateToVideo(videoProject);
@@ -254,11 +289,33 @@ export const InlinePhotoCard: React.FC<InlinePhotoCardProps> = ({ photo, onAnima
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {imageEditPasses !== undefined && (
+            <button
+              type="button"
+              onClick={() => {
+                sound.playFlashTick();
+                onOpenJuniorForPass?.();
+              }}
+              className={`px-2 py-1 rounded border text-[10px] font-mono font-bold flex items-center gap-1 ${
+                imageEditPasses > 0
+                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                  : 'bg-rose-950/70 border-rose-500/60 text-rose-300 animate-pulse'
+              }`}
+              title="Image Edit Pass balance (claimed from Junior ASSF)"
+            >
+              <Ticket className="w-3 h-3" />
+              <span>Img Pass {imageEditPasses}/{MAX_EDIT_PASS_LIMIT}</span>
+            </button>
+          )}
+
           <div className="flex items-center gap-1 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[11px] text-slate-300">
             <Sun className="w-3 h-3 text-amber-400" />
             <select
               value={lighting}
-              onChange={(e) => setLighting(e.target.value as PhotoLighting)}
+              onChange={(e) => {
+                if (!requirePass('image', 'Photo Lighting Edit')) return;
+                setLighting(e.target.value as PhotoLighting);
+              }}
               aria-label="Photo lighting"
               className="bg-transparent text-slate-200 focus:outline-none cursor-pointer"
             >
@@ -274,7 +331,10 @@ export const InlinePhotoCard: React.FC<InlinePhotoCardProps> = ({ photo, onAnima
             <Sparkles className="w-3 h-3 text-cyan-400" />
             <select
               value={styleGrade}
-              onChange={(e) => setStyleGrade(e.target.value as PhotoStyleGrade)}
+              onChange={(e) => {
+                if (!requirePass('image', 'Photo Film Grade Edit')) return;
+                setStyleGrade(e.target.value as PhotoStyleGrade);
+              }}
               aria-label="Optical film grade"
               className="bg-transparent text-slate-200 focus:outline-none cursor-pointer"
             >
@@ -290,11 +350,12 @@ export const InlinePhotoCard: React.FC<InlinePhotoCardProps> = ({ photo, onAnima
             <button
               type="button"
               onClick={() => {
+                if (!requirePass('image', 'Photo Variation')) return;
                 sound.playFlashTick();
                 setSeed((s) => (s % 4) + 1);
               }}
               className="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] flex items-center gap-1"
-              title="Re-compose lighting & variation"
+              title="Re-compose lighting & variation (-1 Image Pass)"
             >
               <RefreshCw className="w-3 h-3 text-emerald-400" />
               <span>Var #{seed}</span>
@@ -304,11 +365,12 @@ export const InlinePhotoCard: React.FC<InlinePhotoCardProps> = ({ photo, onAnima
           <button
             type="button"
             onClick={() => {
+              if (!requirePass('image', 'Photo Aspect Edit')) return;
               const idx = ASPECT_OPTIONS.indexOf(aspect);
               setAspect(ASPECT_OPTIONS[(idx + 1) % ASPECT_OPTIONS.length]);
             }}
             className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 text-[11px]"
-            title="Cycle Aspect Ratio"
+            title="Cycle Aspect Ratio (-1 Image Pass)"
           >
             {aspect}
           </button>
@@ -392,6 +454,50 @@ export const InlinePhotoCard: React.FC<InlinePhotoCardProps> = ({ photo, onAnima
           </button>
         </div>
       </div>
+
+      {passAlertKind && (
+        <div className="px-3.5 py-2 bg-rose-950/60 border-b border-rose-500/50 text-[11px] font-mono flex flex-wrap items-center justify-between gap-2 text-rose-200">
+          <span>
+            {passAlertKind === 'image' ? 'Image Edit Pass' : 'Video Edit Pass'} is empty (0/{MAX_EDIT_PASS_LIMIT}). Ask Junior ASSF for a free pass or renew with Coins!
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenJuniorForPass && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPassAlertKind(null);
+                  onOpenJuniorForPass();
+                }}
+                className="px-2.5 py-1 rounded bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold"
+              >
+                Get Free Pass (Junior ASSF)
+              </button>
+            )}
+            {onRenewPassWithCoins && userCoins >= COIN_PASS_RENEW_COST && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onRenewPassWithCoins(passAlertKind)) {
+                    sound.playOtaSuccess();
+                    setPassAlertKind(null);
+                  }
+                }}
+                className="px-2.5 py-1 rounded bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold"
+              >
+                Renew +{JUNIOR_PASS_GRANT_AMOUNT} ({COIN_PASS_RENEW_COST} Coins)
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setPassAlertKind(null)}
+              className="p-1 text-slate-300 hover:text-white"
+              aria-label="Dismiss pass alert"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="p-3 bg-slate-950 flex flex-col items-center gap-2 relative">
         <canvas

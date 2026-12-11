@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Coins,
   Gamepad2,
@@ -14,6 +14,11 @@ import {
   Terminal,
   Lock,
   X,
+  Maximize2,
+  Minimize2,
+  Film,
+  Image as ImageIcon,
+  Ticket,
 } from 'lucide-react';
 import {
   AI_DEV_QUESTS,
@@ -22,6 +27,9 @@ import {
   CHEAT_CODE_COIN_COST,
   ONLINE_CHAT_COIN_COST,
   MAX_ONLINE_CHATS_LIMIT,
+  MAX_EDIT_PASS_LIMIT,
+  JUNIOR_PASS_GRANT_AMOUNT,
+  COIN_PASS_RENEW_COST,
   computeDeveloperLevel,
   type AiDevQuest,
   type BoosterId,
@@ -42,11 +50,18 @@ interface PillowfortGameArenaProps {
     xp: number,
     sourceLabel?: string
   ) => { addedCoins: number; totalCoins: number; capped: boolean };
+  onIssueEditPass?: (
+    kind: 'image' | 'video' | 'both',
+    amount?: number,
+    sourceLabel?: string
+  ) => { imageEditPasses: number; videoEditPasses: number; addedImage: number; addedVideo: number };
+  onRenewPassWithCoins?: (kind: 'image' | 'video' | 'both') => boolean;
   onBuyBooster: (boosterId: BoosterId) => boolean;
   onCompleteQuest: (quest: AiDevQuest, isCorrect: boolean) => void;
   onToggleBoostersArmed: (armed: boolean) => void;
   onLaunchLinkedPrompt: (prompt: string, cheatMode?: AssfCheatCodeMode) => void;
   onOpenAiConsole?: () => void;
+  onOpenVideoEditor?: () => void;
   onOpenConnectedApps?: () => void;
 }
 
@@ -57,11 +72,14 @@ export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
   entryNotice,
   onClearEntryNotice,
   onEarnArcadeCoins,
+  onIssueEditPass,
+  onRenewPassWithCoins,
   onBuyBooster,
   onCompleteQuest,
   onToggleBoostersArmed,
   onLaunchLinkedPrompt,
   onOpenAiConsole,
+  onOpenVideoEditor,
 }) => {
   const [screenState, setScreenState] = useState<ArenaScreenState>('COMPANION');
   const [activeQuest, setActiveQuest] = useState<AiDevQuest | null>(null);
@@ -70,6 +88,42 @@ export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
   const [selectedCheatForLaunch, setSelectedCheatForLaunch] = useState<AssfCheatCodeMode>('tech1.0');
   const [customGamePrompt, setCustomGamePrompt] = useState('');
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [isGameExpanded, setIsGameExpanded] = useState(false);
+  const gamePointerDownRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (!isGameExpanded) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setIsGameExpanded(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isGameExpanded]);
+
+  const handleGameSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    gamePointerDownRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleGameSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const start = gamePointerDownRef.current;
+    gamePointerDownRef.current = null;
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) return;
+    if (window.getSelection()?.toString().trim()) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        'button, a, input, textarea, select, option, label, canvas, pre, code, img, video, audio, iframe, [role="button"], [data-no-expand-toggle]'
+      )
+    ) {
+      return;
+    }
+    setIsGameExpanded((v) => !v);
+  };
 
   const levelInfo = computeDeveloperLevel(gameState.xp);
 
@@ -125,7 +179,15 @@ export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div
+      onPointerDown={handleGameSurfacePointerDown}
+      onClick={handleGameSurfaceClick}
+      className={`space-y-6 transition-all duration-200 ${
+        isGameExpanded
+          ? 'fixed inset-1 sm:inset-3 z-50 bg-slate-950 border border-lime-500/50 rounded-xl p-4 sm:p-5 overflow-y-auto shadow-2xl'
+          : ''
+      }`}
+    >
       {/* Unobtrusive Top Arena HUD (Coins, Level, Streak, Play-Only Controls) */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
@@ -162,12 +224,55 @@ export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
           </div>
 
           <div
+            aria-label="Junior ASSF Image Edit Pass balance"
+            className="px-3 py-2 rounded-lg text-xs font-mono font-semibold border bg-amber-950/60 border-amber-500/50 text-amber-200 flex items-center gap-1.5 whitespace-nowrap select-none"
+          >
+            <ImageIcon className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span>Image Pass {gameState.imageEditPasses ?? 0}/{MAX_EDIT_PASS_LIMIT}</span>
+          </div>
+
+          <div
+            aria-label="Junior ASSF Video Edit Pass balance"
+            className="px-3 py-2 rounded-lg text-xs font-mono font-semibold border bg-violet-950/60 border-violet-500/50 text-violet-200 flex items-center gap-1.5 whitespace-nowrap select-none"
+          >
+            <Film className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+            <span>Video Pass {gameState.videoEditPasses ?? 0}/{MAX_EDIT_PASS_LIMIT}</span>
+          </div>
+
+          <div
             aria-label="Play-only mode protocol locked"
             className="px-3.5 py-2 rounded-lg text-xs font-semibold border bg-emerald-950/60 border-emerald-500/50 text-emerald-300 flex items-center gap-1.5 whitespace-nowrap select-none"
           >
             <Lock className="w-3.5 h-3.5 shrink-0" />
             <span>Play-Only · Protocol Locked</span>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setIsGameExpanded((v) => !v)}
+            className={`px-3 py-2 rounded-lg text-xs font-semibold border flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+              isGameExpanded
+                ? 'bg-lime-400 text-slate-950 border-lime-300'
+                : 'bg-slate-950 text-lime-300 border-slate-700 hover:border-lime-400'
+            }`}
+            title={
+              isGameExpanded
+                ? 'Tap arena or button to return to original compact shape'
+                : 'Tap arena screen or button for bigger play space'
+            }
+          >
+            {isGameExpanded ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span>Original Shape</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>Bigger Space</span>
+              </>
+            )}
+          </button>
         </div>
       </div>
 
@@ -246,7 +351,11 @@ export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
           {screenState === 'COMPANION' && (
             <JuniorAssfCompanion
               currentCoins={gameState.coins}
+              imageEditPasses={gameState.imageEditPasses}
+              videoEditPasses={gameState.videoEditPasses}
               onEarnCompanionCoins={onEarnArcadeCoins}
+              onIssueJuniorPass={onIssueEditPass}
+              onOpenVideoEditor={onOpenVideoEditor}
             />
           )}
 
@@ -544,6 +653,38 @@ export const PillowfortGameArena: React.FC<PillowfortGameArenaProps> = ({
                   </div>
                 );
               })}
+
+              {/* Junior ASSF Image & Video Edit Pass Refill Card */}
+              <div className="p-3.5 rounded-xl bg-slate-950 border border-lime-500/35 flex items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="text-xs font-semibold text-lime-300 flex items-center gap-1.5">
+                    <Ticket className="w-3.5 h-3.5 text-lime-400 shrink-0" />
+                    <span className="truncate">Image + Video Studio Pass (+{JUNIOR_PASS_GRANT_AMOUNT} Each)</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-snug">
+                    Issued by Junior ASSF for editing images &amp; videos. Or renew instantly with Coins!
+                  </p>
+                  <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    Image: <span className="text-amber-300 font-bold">{gameState.imageEditPasses ?? 0}</span> · Video: <span className="text-violet-300 font-bold">{gameState.videoEditPasses ?? 0}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={!onRenewPassWithCoins || gameState.coins < COIN_PASS_RENEW_COST}
+                  onClick={() => {
+                    if (onRenewPassWithCoins?.('both')) {
+                      sound.playOtaSuccess();
+                      showToast(`Renewed +${JUNIOR_PASS_GRANT_AMOUNT} Image & +${JUNIOR_PASS_GRANT_AMOUNT} Video Edit Passes!`);
+                    } else {
+                      sound.playAlarmTone();
+                      showToast('Play with Junior ASSF to claim free Image & Video Edit Passes!');
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-lime-400 hover:bg-lime-300 disabled:opacity-40 text-slate-950 font-bold text-xs whitespace-nowrap shrink-0"
+                >
+                  {COIN_PASS_RENEW_COST} Coins
+                </button>
+              </div>
             </div>
 
             {/* Linked Prompt & Pillowfort Sync Launch Box */}
